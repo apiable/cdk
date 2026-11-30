@@ -116,8 +116,8 @@ export const DECLARED_ID_KINDS: ReadonlySet<string> = new Set([
 /**
  * The taggable primaries the construct kit emits the declared id on — the gateway role, the logs
  * bucket and its write role, both cognito user pools (the authentication and authorization pools the
- * resource-servers, clients, and domain anchor their channel-stable identity to), and the pre-token
- * lambda-function. A missing id on one of these is an explicit divergence (it has no channel-stable
+ * resource-servers, clients, and domain anchor their channel-stable identity to), the pre-token
+ * lambda-function, and the decision store its permission statements are anchored to. A missing id on one of these is an explicit divergence (it has no channel-stable
  * identity to compare), never a silent fall-back to the tenant-scoped name — which could mask a
  * substituted function. Every channel carries the id on these kinds: a CloudFormation `Tags` list, a
  * Terraform `tags`/`tags_all` map, and `cdk.Tags.of(...)` on the construct.
