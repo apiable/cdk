@@ -190,6 +190,16 @@ describe('a token that fails verification', () => {
   })
 
   // contract: S13
+  it.each([
+    ['declares no algorithm', `${unsigned(everyScope, 'key-1')}${signature}`],
+    ["is an HMAC over the issuer's public key", hmacWithPublicKey(keys, everyScope)],
+  ])('refuses a token that %s on its algorithm alone, before any key is read', async (_name, token) => {
+    const authorizer = startAuthorizer(keys)
+    await expect(authorizer.call(token)).rejects.toThrow(unauthenticated)
+    expect(authorizer.fetched).toEqual([DISCOVERY])
+  })
+
+  // contract: S13
   it('answers 401 to a token naming no key when the issuer publishes several', async () => {
     const authorizer = startAuthorizer(keys)
     authorizer.served[JWKS_URI] = publishedKeys(keys, keyPair('key-2'))
