@@ -173,8 +173,16 @@ const storeSchema = (
   const published = context.channel === 'cfn'
   const declared = props.Schema
   const expression = isRecord(declared) && Object.keys(declared).join() === 'CedarJson' ? declared.CedarJson : undefined
-  const inputs = parametersReadBy(expression)
-  const bound = inputs.join() === CEDAR_SCHEMA_PARAMETER && hasNoDefault(context.declarations, CEDAR_SCHEMA_PARAMETER)
+  const toJson = asRecord(expression)['Fn::ToJsonString']
+  // Naming the input is not taking the schema from it: what is built must carry the input's value.
+  const probe = '{launch-schema-probe}'
+  const carriesInput = JSON.stringify(
+    readStructure(toJson ?? expression, (name) => (name === CEDAR_SCHEMA_PARAMETER ? probe : context.defaults(name))) ?? null,
+  ).includes(probe)
+  const bound =
+    parametersReadBy(expression).join() === CEDAR_SCHEMA_PARAMETER &&
+    hasNoDefault(context.declarations, CEDAR_SCHEMA_PARAMETER) &&
+    carriesInput
   const defect =
     published && launchSchema !== undefined && !bound
       ? `the decision store schema is not taken from its named launch input ${CEDAR_SCHEMA_PARAMETER} with no default`
@@ -185,7 +193,6 @@ const storeSchema = (
     return name === CEDAR_SCHEMA_PARAMETER ? launchSchema : context.defaults(name)
   }
   if (declared === undefined) return { value: NO_SCHEMA, defect }
-  const toJson = asRecord(expression)['Fn::ToJsonString']
   const schema = readStructure(toJson ?? expression, lookup)
   return { value: canonicalCedarSchema(schema) ?? unreadable(context.channel), defect }
 }

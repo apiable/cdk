@@ -375,6 +375,29 @@ const MUTATIONS: Mutation[] = [
     expect: 'named egress input',
     without: defects,
   },
+  {
+    scenario: 'S21',
+    name: 'a second statement with the default written in beside the bound one',
+    cfn: (t) => void templateGrant(t).push({ ...clone(templateGrant(t)[0]), Condition: { IpAddress: { 'aws:SourceIp': DEFAULT_CIDR } } }),
+    terraform: (p) => planGrant(p, (s) => s.push(clone(s[0]))),
+    // The twin adds a grant and a pooled range as well; taken out together with the binding rule.
+    expect: 'named egress input',
+    without: all(grants, rows('egress-address-pin'), defects),
+  },
+  {
+    scenario: 'S21',
+    name: 'another variable with the same value beside the named one',
+    cfn: (t) => {
+      t.Parameters.OtherCidr = { Type: 'String', Default: DEFAULT_CIDR }
+      setRange(templateGrant(t)[0], { Ref: 'OtherCidr' })
+    },
+    terraform: (p) => {
+      p.variables.other_cidr = { value: DEFAULT_CIDR }
+      reconfigured(p, ['var.other_cidr', 'var.egress_cidr'])
+    },
+    expect: 'named egress input',
+    without: defects,
+  },
 ]
 
 // ── Harness ─────────────────────────────────────────────────────────────────────────────────────
@@ -881,6 +904,26 @@ describe('parity check — scope-enforcement reading boundaries', () => {
     })
     expectFailure(check(run), 'terraform', 'authorizer-provider-arns')
     expectFailure(check(run), 'terraform', '{unreadable:terraform}')
+  })
+
+  it('a written-out schema that only names the schema input is not taken from it', () => {
+    const run = launched()
+    put(run.cfn.Resources, CFN_SCHEMA, { 'Fn::Sub': [SCHEMA_TEXT, { Unused: { Ref: 'CedarSchema' } }] })
+    expectFailure(check(run), 'cfn', 'schema is not taken from its named launch input')
+  })
+
+  it('an address range written in where the plan reads the egress variable elsewhere is not taken from it', () => {
+    const run = channels()
+    planGrant(run.terraform, (s) => (s[0].Resource = `${s[0].Resource}/${DEFAULT_CIDR}`))
+    for (const t of [run.cdk, run.cfn]) templateGrant(t)[0].Resource = `${templateGrant(t)[0].Resource}/${DEFAULT_CIDR}`
+    expectFailure(check(run), 'terraform', 'named egress input')
+  })
+
+  it('a pool provider built from the pool variable and another input is not read as the pool input', () => {
+    const run = inputPool()
+    run.terraform.variables.other_pool_id = { value: POOL_ID }
+    configuredAt(run.terraform, AUTHORIZER).expressions.provider_arns = { references: ['var.user_pool_id', 'var.other_pool_id'] }
+    expectFailure(check(run), 'terraform', 'authorizer-provider-arns')
   })
 
   it('a statement whose planned store id is another store does not anchor to the referenced one', () => {

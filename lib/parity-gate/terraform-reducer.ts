@@ -411,23 +411,30 @@ const storeSchema = (
 }
 
 /**
- * The range one pin operand applies and defaults to. The default is the named egress variable's; the
- * operand comes from that variable when the policy reads it and the operand is its planned value.
+ * Whether the plan shows that a policy's address range came from the named egress variable. A plan keeps
+ * one list of references for the whole document and none of its literals, so it shows that only for a
+ * document with a single range, which reads the variable, holds its value exactly once, and reads no
+ * other variable with the same value. Anything else is not taken from the input.
  */
-const egressOperands = (
-  operands: readonly unknown[],
-  policyExpression: unknown,
-  inputs: PlanInputs,
-): { resolved: string; default: string; bound: boolean } => {
-  const declared = asString(inputs.declaredDefault(EGRESS_PIN_VAR_KEY))
+const rangeShownFromEgressInput = (policy: string, operands: readonly unknown[], policyExpression: unknown, inputs: PlanInputs): boolean => {
   const planned = asString(inputs.value(EGRESS_PIN_VAR_KEY))
-  const read = referencesIn(policyExpression).includes(`var.${EGRESS_PIN_VAR_KEY}`)
-  return {
-    resolved: operands.map((operand) => asString(operand) ?? unreadable('terraform')).sort().join(','),
-    default: declared ?? NO_DEFAULT_RANGE,
-    bound: read && operands.every((operand) => operand === planned),
-  }
+  const named = `var.${EGRESS_PIN_VAR_KEY}`
+  const read = inputsReadBy(policyExpression)
+  return (
+    planned !== undefined &&
+    operands.length === 1 &&
+    operands[0] === planned &&
+    policy.split(planned).length === 2 &&
+    read.includes(named) &&
+    !read.some((other) => other !== named && inputs.value(other.replace(/^var\./, '')) === planned)
+  )
 }
+
+/** The range one pin operand list applies, and its default: the named egress variable's. */
+const egressOperands = (operands: readonly unknown[], inputs: PlanInputs): { resolved: string; default: string } => ({
+  resolved: operands.map((operand) => asString(operand) ?? unreadable('terraform')).sort().join(','),
+  default: asString(inputs.declaredDefault(EGRESS_PIN_VAR_KEY)) ?? NO_DEFAULT_RANGE,
+})
 
 /**
  * A permission statement's text, and its identity: the scope it permits within its store. One whose
@@ -460,10 +467,11 @@ const inlinePolicyGrants = (
   const grants = grantsOf(separated.document)
   const ranges: EgressRange[] = []
   const defects: string[] = []
+  const operands = separated.pins.flatMap((pin) => pin.operands)
+  const bound = rangeShownFromEgressInput(asString(policy) ?? '', operands, policyExpression, inputs)
   for (const pin of separated.pins) {
-    const range = egressOperands(pin.operands, policyExpression, inputs)
-    ranges.push({ pin: egressPinKey(grants[pin.statement], pin.operator), resolved: range.resolved, default: range.default })
-    if (!range.bound) {
+    ranges.push({ pin: egressPinKey(grants[pin.statement], pin.operator), ...egressOperands(pin.operands, inputs) })
+    if (!bound) {
       defects.push(`the address range of ${grants[pin.statement].ref} is not taken from the named egress input var.${EGRESS_PIN_VAR_KEY}`)
     }
   }
@@ -926,7 +934,7 @@ export const reduceTerraformShowJson = (
     secrets.push(...collectSecrets(res.values))
     if (kind === 'apigateway-authorizer') {
       const expressions = expressionsOf(res.address)
-      const bound = referencesIn(expressions.provider_arns).includes(USER_POOL_ID_VAR_REFERENCE)
+      const bound = inputsReadBy(expressions.provider_arns).join() === USER_POOL_ID_VAR_REFERENCE
       // A known ARN that is a pool of this plan reads as that pool's node, as a `GetAtt` of it does.
       const readProvider = (arn: string): string =>
         poolNodeByArn.get(arn) ?? (bound ? poolArn(arn) : deployedPoolArn(arn, region, deployAccount))
