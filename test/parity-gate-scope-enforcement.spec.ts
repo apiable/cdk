@@ -86,6 +86,10 @@ interface Mutation {
   readonly without: Removal
 }
 
+const removePlanned = (p: Plan, address: string): void => {
+  p.planned_values.root_module.resources = p.planned_values.root_module.resources.filter((r) => r.address !== address)
+}
+
 const addStatement = (t: Template, id: string, text: string): void =>
   addResource(t, id, 'AWS::VerifiedPermissions::Policy', { PolicyStoreId: { Ref: 'Store' }, Definition: { Static: { Statement: text } } })
 
@@ -249,7 +253,7 @@ const MUTATIONS: Mutation[] = [
     scenario: 'S6',
     name: 'no statement for one scope',
     cfn: (t) => void delete t.Resources.WritePolicy,
-    terraform: (p) => void p.planned_values.root_module.resources.splice(3, 1),
+    terraform: (p) => removePlanned(p, 'aws_verifiedpermissions_policy.p1'),
     expect: 'verifiedpermissions-policy:orders:write',
     without: policies,
   },
@@ -290,7 +294,7 @@ const MUTATIONS: Mutation[] = [
     scenario: 'S8',
     name: 'no schema at all',
     cfn: (t) => put(t.Resources, 'Store.Properties.Schema', undefined),
-    terraform: (p) => void p.planned_values.root_module.resources.splice(1, 1),
+    terraform: (p) => removePlanned(p, SCHEMA),
     expect: 'policy-store-schema',
     without: rows('policy-store-schema:'),
   },
