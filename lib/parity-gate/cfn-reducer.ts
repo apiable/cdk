@@ -576,13 +576,13 @@ const inlinePolicyGrants = (
 }
 
 /**
- * A pool provider that is a resource of the template reads as that resource's node. Only a plain `Ref`
- * or `Fn::GetAtt` of it does: anything built around one is read as text, or not at all.
+ * The resource a value names outright: a plain `Ref` or `Fn::GetAtt` of it. A value built around one is
+ * read as text, or not at all, so an alternative beside the resource is never dropped.
  */
-const providerResource = (provider: unknown): string | undefined => {
-  if (!isRecord(provider) || Object.keys(provider).length !== 1) return undefined
-  const getAtt = provider['Fn::GetAtt']
-  return Array.isArray(getAtt) ? asString(getAtt[0]) : asString(provider.Ref)
+const plainResourceOf = (value: unknown): string | undefined => {
+  if (!isRecord(value) || Object.keys(value).length !== 1) return undefined
+  const getAtt = value['Fn::GetAtt']
+  return Array.isArray(getAtt) ? asString(getAtt[0]) : asString(value.Ref)
 }
 
 /**
@@ -714,11 +714,11 @@ export const reduceCloudFormation = (
       refToNode.set(id, nodeRef('s3-bucket-policy', bucketName))
     }
     if (kind === 'verifiedpermissions-policy') {
-      const storeTarget = resourceRefsIn(res.properties.PolicyStoreId, resourceIds)[0]
+      const storeNode = refToNode.get(plainResourceOf(res.properties.PolicyStoreId) ?? '')
       const storeIdentity =
-        storeTarget !== undefined
-          ? discriminatorOf(refToNode.get(storeTarget.id) ?? storeTarget.id)
-          : `literal:${resolve(res.properties.PolicyStoreId)}`
+        storeNode !== undefined
+          ? discriminatorOf(storeNode)
+          : `literal:${readString(res.properties.PolicyStoreId, context.defaults) ?? unreadable(channel)}`
       const statement = policyStatement(id, res.properties, context, storeIdentity)
       refToNode.set(id, statement.ref)
       statementByPolicyId.set(id, statement.text)
@@ -826,7 +826,7 @@ export const reduceCloudFormation = (
     secrets.push(...collectSecrets(res.properties))
 
     if (kind === 'apigateway-authorizer') {
-      const providerNode = (provider: unknown): string | undefined => refToNode.get(providerResource(provider) ?? '')
+      const providerNode = (provider: unknown): string | undefined => refToNode.get(plainResourceOf(provider) ?? '')
       values = { ...values, ...namespaceByRef(authorizerRows(res.properties, context, providerNode, region, deployAccount), ref) }
     }
     if (kind === 'verifiedpermissions-policy-store') {
