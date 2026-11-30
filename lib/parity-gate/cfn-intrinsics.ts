@@ -100,11 +100,13 @@ const substitute = (node: unknown, identifier: string, entry: string): unknown =
   )
 }
 
-const containsLoop = (node: unknown): boolean => {
-  if (Array.isArray(node)) return node.some(containsLoop)
+const hasKey = (node: unknown, matches: (key: string) => boolean): boolean => {
+  if (Array.isArray(node)) return node.some((item) => hasKey(item, matches))
   if (!isRecord(node)) return false
-  return Object.entries(node).some(([key, child]) => key.startsWith(FOR_EACH) || containsLoop(child))
+  return Object.entries(node).some(([key, child]) => matches(key) || hasKey(child, matches))
 }
+
+const containsLoop = (node: unknown): boolean => hasKey(node, (key) => key.startsWith(FOR_EACH))
 
 /** Expand every loop in a `Resources` or `Outputs` section. */
 export const expandSection = (section: unknown, read: CollectionReader): ExpandedSection => {
@@ -114,8 +116,8 @@ export const expandSection = (section: unknown, read: CollectionReader): Expande
   const walk = (fragment: Record<string, unknown>, named: boolean, generated: boolean): void => {
     for (const [key, value] of Object.entries(fragment)) {
       if (!key.startsWith(FOR_EACH)) {
-        // A generated logical id that is not alphanumeric, or repeats one, does not deploy.
-        if (generated && (!/^[A-Za-z0-9]+$/.test(key) || key in entries)) wellFormed = false
+        // A logical id used twice, or a generated one that is not alphanumeric, does not deploy.
+        if (key in entries || (generated && !/^[A-Za-z0-9]+$/.test(key))) wellFormed = false
         if (containsLoop(value)) wellFormed = false
         entries[key] = value
         if (named) fromNamedInput.add(key)
@@ -136,9 +138,10 @@ export const expandSection = (section: unknown, read: CollectionReader): Expande
   return { entries, fromNamedInput, wellFormed }
 }
 
-/** Whether a template that uses a loop declares the transform that makes the loop deployable. */
-export const loopsAreDeclared = (template: Record<string, unknown>): boolean => {
-  if (!containsLoop(template.Resources) && !containsLoop(template.Outputs)) return true
+/** Whether a template that uses a loop or `Fn::ToJsonString` declares the transform that makes it deployable. */
+export const languageExtensionsAreDeclared = (template: Record<string, unknown>): boolean => {
+  const extension = (key: string): boolean => key.startsWith(FOR_EACH) || key === 'Fn::ToJsonString'
+  if (!hasKey(template.Resources, extension) && !hasKey(template.Outputs, extension)) return true
   const transform = template.Transform
   return transform === LANGUAGE_EXTENSIONS || asArray(transform).includes(LANGUAGE_EXTENSIONS)
 }

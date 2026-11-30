@@ -435,6 +435,47 @@ const egressOperands = (
   }
 }
 
+/**
+ * A permission statement's text, and its identity: the scope it permits within its store. One whose
+ * scope cannot be told keeps a channel-local identity and is a defect, as in CloudFormation.
+ */
+const policyStatement = (res: TfResource, channel: Channel, storeIdentity: string): { ref: string; text: string; defect?: string } => {
+  const statement = asString(block(block(res.values.definition).static).statement)
+  const read = statement === undefined ? { canonical: unreadable(channel), scope: undefined } : readCedarStatement(statement)
+  const scope = read.scope ?? `{no-scope}:${channel}:${res.address}`
+  return {
+    ref: nodeRef('verifiedpermissions-policy', `${scope}:in:${storeIdentity}`),
+    text: read.canonical,
+    ...(read.scope === undefined ? { defect: `the scope of permission statement ${res.address} cannot be told` } : {}),
+  }
+}
+
+/**
+ * An inline policy's grants. A standalone one, on a role the plan does not declare, also compares its
+ * address pins by their resolved and default ranges, and takes them from the named egress variable.
+ */
+const inlinePolicyGrants = (
+  policy: unknown,
+  standalone: boolean,
+  policyExpression: unknown,
+  inputs: PlanInputs,
+  grantsOf: (document: unknown) => PermissionGrant[],
+): { grants: PermissionGrant[]; ranges: EgressRange[]; defects: string[] } => {
+  const document = parseJson(policy)
+  const separated = standalone ? separateAddressPins(document, EGRESS_RANGE_TOKEN) : { document, pins: [] }
+  const grants = grantsOf(separated.document)
+  const ranges: EgressRange[] = []
+  const defects: string[] = []
+  for (const pin of separated.pins) {
+    const range = egressOperands(pin.operands, policyExpression, inputs)
+    ranges.push({ pin: egressPinKey(grants[pin.statement], pin.operator), resolved: range.resolved, default: range.default })
+    if (!range.bound) {
+      defects.push(`the address range of ${grants[pin.statement].ref} is not taken from the named egress input var.${EGRESS_PIN_VAR_KEY}`)
+    }
+  }
+  return { grants, ranges, defects }
+}
+
 /** The types of the resources declared in child modules, with their addresses. */
 const childModuleResources = (module: unknown): { address: string; type: string }[] =>
   asArray(asRecord(module).child_modules).flatMap((child) => [
@@ -765,22 +806,20 @@ export const reduceTerraformShowJson = (
   // A permission statement is keyed by the scope it permits within its store, as in CloudFormation.
   for (const res of resources) {
     if (kindByAddress.get(res.address) !== 'verifiedpermissions-policy') continue
-    const statement = asString(block(block(res.values.definition).static).statement)
-    const read = statement === undefined ? { canonical: unreadable(channel), scope: undefined } : readCedarStatement(statement)
     const storeAddress = storeOf(res)
-    const store =
+    const storeIdentity =
       storeAddress !== undefined
         ? discriminatorOf(refToNode.get(storeAddress) ?? storeAddress)
         : `literal:${tfResolve(res.values.policy_store_id)}`
-    const scope = read.scope ?? `{no-scope}:${channel}:${res.address}`
-    refToNode.set(res.address, nodeRef('verifiedpermissions-policy', `${scope}:in:${store}`))
-    statementByAddress.set(res.address, read.canonical)
-    if (read.scope === undefined) defects.push(`the scope of permission statement ${res.address} cannot be told`)
+    const statement = policyStatement(res, channel, storeIdentity)
+    refToNode.set(res.address, statement.ref)
+    statementByAddress.set(res.address, statement.text)
+    if (statement.defect !== undefined) defects.push(statement.defect)
     const configuration = configurationOf(res.address)
     const loop = configuration.for_each_expression ?? configuration.count_expression
     if (options.launch?.scopes !== undefined && !takenFromNamedInput(loop, SCOPE_LIST_VAR_KEY, inputs)) {
       defects.push(
-        `permission statement ${refToNode.get(res.address)} is not made by a loop over the named launch input var.${SCOPE_LIST_VAR_KEY} with no default`,
+        `permission statement ${statement.ref} is not made by a loop over the named launch input var.${SCOPE_LIST_VAR_KEY} with no default`,
       )
     }
   }
@@ -923,22 +962,16 @@ export const reduceTerraformShowJson = (
       const canonicalisePolicyResource = boundToUserPoolIdVar.has(res.address)
         ? (resource: string): string => canonicaliseResource(tokeniseUserPoolId(resource))
         : canonicaliseResource
-      // A standalone policy on a role this plan does not declare, as in CloudFormation: its address pins
-      // compare by their resolved and default ranges, and come from the named egress variable.
       const standalone = !roleRefByPolicyAddress.has(res.address)
-      const document = parseJson(res.values.policy)
-      const separated = standalone ? separateAddressPins(document, EGRESS_RANGE_TOKEN) : { document, pins: [] }
-      const policyGrants = grantsFromPolicyDocument(separated.document, tfResolve, region, 'inline', canonicalisePolicyResource).map(
-        (grant) => ({ ...grant, ref: `${grant.ref}:${ref}` }),
+      const policy = inlinePolicyGrants(res.values.policy, standalone, expressionsOf(res.address).policy, inputs, (document) =>
+        grantsFromPolicyDocument(document, tfResolve, region, 'inline', canonicalisePolicyResource).map((grant) => ({
+          ...grant,
+          ref: `${grant.ref}:${ref}`,
+        })),
       )
-      grants.push(...policyGrants)
-      for (const pin of separated.pins) {
-        const range = egressOperands(pin.operands, expressionsOf(res.address).policy, inputs)
-        egress.push({ pin: egressPinKey(policyGrants[pin.statement], pin.operator), resolved: range.resolved, default: range.default })
-        if (!range.bound) {
-          defects.push(`the address range of ${policyGrants[pin.statement].ref} is not taken from the named egress input var.${EGRESS_PIN_VAR_KEY}`)
-        }
-      }
+      grants.push(...policy.grants)
+      egress.push(...policy.ranges)
+      defects.push(...policy.defects)
     }
     if (kind === 's3-bucket-policy') {
       grants.push(...bucketPolicyGrants(res.values.policy, region, securedBucketName(securedBucketByPolicyAddress.get(res.address)), canonicaliseResource))

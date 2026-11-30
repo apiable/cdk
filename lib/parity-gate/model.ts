@@ -371,11 +371,26 @@ export const egressRows = (ranges: readonly EgressRange[]): Record<string, strin
   const rows: Record<string, string> = {}
   for (const pin of new Set(ranges.map((range) => range.pin))) {
     const pooled = ranges.filter((range) => range.pin === pin)
-    rows[`egress-address-pin resolved value:${pin}`] = pooled.map((range) => range.resolved).sort().join(' ')
-    rows[`egress-address-pin default:${pin}`] = pooled.map((range) => range.default).sort().join(' ')
+    rows[`${EGRESS_RESOLVED_ROW}${pin}`] = pooled.map((range) => range.resolved).sort().join(' ')
+    rows[`${EGRESS_DEFAULT_ROW}${pin}`] = pooled.map((range) => range.default).sort().join(' ')
   }
   return rows
 }
+
+const EGRESS_RESOLVED_ROW = 'egress-address-pin resolved value:'
+const EGRESS_DEFAULT_ROW = 'egress-address-pin default:'
+
+/**
+ * A channel's default rows replaced by what another reduction of the same package resolves to; a pin that
+ * reduction lacks is unreadable.
+ */
+export const withEgressDefaults = (rows: LoadBearingValues, defaults: LoadBearingValues, channel: Channel): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(rows).map(([key, value]) => {
+      if (!key.startsWith(EGRESS_DEFAULT_ROW)) return [key, value]
+      return [key, defaults[`${EGRESS_RESOLVED_ROW}${key.slice(EGRESS_DEFAULT_ROW.length)}`] ?? unreadable(channel)]
+    }),
+  )
 
 /** The default row's value where a channel's named egress input has no default. */
 export const NO_DEFAULT_RANGE = '{no-default}'

@@ -163,16 +163,15 @@ export const separateAddressPins = (doc: unknown, token: string): { document: un
     const record = asRecord(entry)
     if (!isRecord(record.Condition)) return record
     const condition = Object.fromEntries(
-      Object.entries(record.Condition).map(([operator, operands]) => [
-        operator,
-        Object.fromEntries(
-          Object.entries(asRecord(operands)).map(([key, value]) => {
-            if (key.toLowerCase() !== 'aws:sourceip') return [key, value]
-            pins.push({ statement, operator, operands: toList(value) })
-            return [key, token]
-          }),
-        ),
-      ]),
+      Object.entries(record.Condition).map(([operator, operands]) => {
+        if (!isRecord(operands)) return [operator, operands]
+        const separated = Object.entries(operands).map(([key, value]) => {
+          if (key.toLowerCase() !== 'aws:sourceip') return [key, value]
+          pins.push({ statement, operator, operands: toList(value) })
+          return [key, token]
+        })
+        return [operator, Object.fromEntries(separated)]
+      }),
     )
     return { ...record, Condition: condition }
   })
