@@ -432,7 +432,7 @@ describe('publication', () => {
       S3Bucket: 'apiable-launchstack-templates',
       S3Key: `apiable-scope-enforcement-oidc/${version}/authorizer.zip`,
     })
-    expect(fs.existsSync(path.join(unzipped('authorizer.zip'), 'node_modules/aws-jwt-verify/package.json'))).toBe(true)
+    expect(fs.existsSync(path.join(unzipped('authorizer.zip'), 'node_modules/jose/package.json'))).toBe(true)
   })
 
   // contract: S27
