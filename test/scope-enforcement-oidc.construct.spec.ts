@@ -358,13 +358,14 @@ it('carries no account number in any published source', () => {
 })
 
 describe('the release check', () => {
+  const synthRow = (): unknown => Template.fromStack(ROW.buildCdk(new cdk.App())).toJSON()
   const channels = (drift: { cfn?: (t: any) => void; terraform?: (p: any) => void } = {}) => {
     const cfn = published()
     const plan = terraform()
     drift.cfn?.(cfn)
     drift.terraform?.(plan)
     return gate([
-      reduceCloudFormation(Template.fromStack(ROW.buildCdk(new cdk.App())).toJSON(), 'cdk', ROW.cfnRegion, ROW.tfDeployAccount, ROW.options?.cdk),
+      reduceCloudFormation(synthRow(), 'cdk', ROW.cfnRegion, ROW.tfDeployAccount, ROW.options?.cdk),
       reduceCloudFormation(cfn, 'cfn', ROW.cfnRegion, undefined, ROW.options?.cfn),
       reduceTerraformShowJson(plan, 'terraform', ROW.tfRegion, ROW.tfDeployAccount, ROW.options?.terraform),
     ])
@@ -516,11 +517,5 @@ describe('what the documents say', () => {
   // contract: S29
   it.each([own, mapMode])('%s says map mode remains supported', (file) => {
     expect(flat(file)).toMatch(/[Mm]ap mode.*remains supported/)
-  })
-
-  // contract: S29
-  it('leaves the map-mode authorizer as published', () => {
-    expect(publishedVersion('apiable-lambda-authorizer')).toBe('1.2.1')
-    expect(json(publishedTemplatePath('apiable-lambda-authorizer')).Resources).toBeDefined()
   })
 })

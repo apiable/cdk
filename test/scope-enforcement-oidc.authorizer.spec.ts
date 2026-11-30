@@ -205,6 +205,12 @@ describe('what an allow covers', () => {
 
   // contract: S18
   it('turns each path parameter into a wildcard inside its own route', async () => {
+    // A route sharing the first characters of the allowed one is not covered by the allow.
+    const orders = resourceOf(await startAuthorizer(keys).call(reader()))
+    const covers = (arn: string) => new RegExp(`^${orders.replace(/\*/g, '.*')}$`).test(arn)
+    expect(covers(`${METHOD_ARN_BASE}/GET/orders/7/lines`)).toBe(true)
+    expect(covers(`${METHOD_ARN_BASE}/GET/orders-archive`)).toBe(false)
+
     const authorizer = startAuthorizer(keys)
     const token = reader({ scope: 'invoices:read' })
     const allow = await authorizer.call(token, 'GET', '/invoices/{id}', '/invoices/7')
@@ -262,5 +268,48 @@ describe('what is logged', () => {
     authorizer.decisionError = 'ThrottlingException'
     await expect(authorizer.call(reader())).rejects.toThrow(ourError)
     secretFree(authorizer.lines(), token)
+  })
+})
+
+describe('the issuer and the request at their edges', () => {
+  // contract: S7
+  it('gives up on a discovery document that does not answer, as our error', async () => {
+    const authorizer = startAuthorizer(keys)
+    global.fetch = jest.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason))),
+    ) as unknown as typeof fetch
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.lines()).toContainEqual(expect.objectContaining({ class: 'discovery_failed', reason: 'unreachable' }))
+  }, 10_000)
+
+  // contract: S7
+  it('follows a redirect to another secure address', async () => {
+    const authorizer = startAuthorizer(keys)
+    authorizer.served['https://moved.example.com/keys'] = authorizer.served[JWKS_URI]
+    authorizer.served[JWKS_URI] = { status: 307, location: 'https://moved.example.com/keys' }
+    expect(effect(await authorizer.call(reader()))).toBe('Allow')
+  })
+
+  it('answers our error, not 401, when the issuer publishes keys that are not keys', async () => {
+    const authorizer = startAuthorizer(keys)
+    authorizer.served[JWKS_URI] = { body: '{"keys": "none"}' }
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+  })
+
+  it('names the root route as the root only', async () => {
+    const authorizer = startAuthorizer(keys)
+    const answer = await authorizer.call(reader(), 'GET', '/', '/')
+    expect(resourceOf(answer)).toBe(`${METHOD_ARN_BASE}/GET/`)
+    expect(effect(answer)).toBe('Deny')
+  })
+
+  // contract: S9
+  it('refuses a principal claim that is not a non-empty string', async () => {
+    const authorizer = startAuthorizer(keys)
+    for (const client_id of ['', 42, ['client-1']]) {
+      expect(effect(await authorizer.call(reader({ client_id })))).toBe('Deny')
+    }
+    expect(authorizer.decisions).toHaveLength(0)
   })
 })
