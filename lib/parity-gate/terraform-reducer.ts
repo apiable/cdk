@@ -355,19 +355,18 @@ const takenFromNamedInput = (expression: unknown, name: string, inputs: PlanInpu
   inputsReadBy(expression).join() === `var.${name}` && inputs.requiredWithoutDefault(name)
 
 /**
- * An authorizer's identity sources, result lifetime and pool providers. An attribute the configuration
- * sets but the plan does not know is unreadable, never its default. A provider that is a resource of
- * this plan reads as that resource's node; one built from the required pool-id variable carries its token.
+ * An authorizer's identity sources, result lifetime and pool providers, from the values the plan knows.
+ * An attribute the configuration sets but the plan does not know is unreadable, never its default. So is
+ * a provider list with any entry unknown: the configuration's references do not show what else it holds.
  */
 const authorizerRows = (
   values: Record<string, unknown>,
   expressions: Record<string, unknown>,
-  providerNodes: readonly string[],
-  poolArn: (arn: string) => string,
+  readProvider: (arn: string) => string,
 ): Record<string, string> => {
   const rows: Record<string, string> = {}
   const unread = unreadable('terraform')
-  const unknown = (attribute: string): boolean => values[attribute] === undefined && expressions[attribute] !== undefined
+  const unknown = (attribute: string): boolean => (values[attribute] ?? undefined) === undefined && expressions[attribute] !== undefined
   const identitySource = asString(values.identity_source)
   if (identitySource !== undefined) rows['authorizer-identity-source'] = identitySourceSet(identitySource)
   else if (unknown('identity_source')) rows['authorizer-identity-source'] = unread
@@ -375,15 +374,10 @@ const authorizerRows = (
   if (ttl === undefined || ttl === null) {
     rows['authorizer-result-ttl'] = unknown('authorizer_result_ttl_in_seconds') ? unread : DEFAULT_AUTHORIZER_TTL_SECONDS
   } else rows['authorizer-result-ttl'] = ttlSeconds(ttl) ?? unread
-  const planned = asStringArray(values.provider_arns)
-  const providers = [...providerNodes, ...planned.map(poolArn)]
-  if (providers.length > 0 || expressions.provider_arns !== undefined || values.type === 'COGNITO_USER_POOLS') {
-    // A provider the plan does not know and no resource of this plan accounts for would be missing from
-    // the set: one left out of a planned list, or a whole list built from something read outside it.
-    const unaccounted = asArray(values.provider_arns).length - planned.length > providerNodes.length
-    const outside = values.provider_arns === undefined && referencesIn(expressions.provider_arns).some((r) => /^(var|local|module|data)\./.test(r))
-    const known = !unaccounted && !outside && (providers.length > 0 || expressions.provider_arns === undefined)
-    rows['authorizer-provider-arns'] = known ? providerSet(providers) : unread
+  const planned = asArray(values.provider_arns)
+  if (unknown('provider_arns') || planned.some((arn) => typeof arn !== 'string')) rows['authorizer-provider-arns'] = unread
+  else if (planned.length > 0 || values.type === 'COGNITO_USER_POOLS') {
+    rows['authorizer-provider-arns'] = providerSet(asStringArray(planned).map(readProvider))
   }
   return rows
 }
@@ -643,8 +637,14 @@ export const reduceTerraformShowJson = (
   const configurationOf = (address: string): Record<string, unknown> => expressionsByAddress.get(address.replace(/\[.*\]$/, '')) ?? {}
   const expressionsOf = (address: string): Record<string, unknown> => asRecord(configurationOf(address).expressions)
   const declaredAddresses = new Set(declared.map((r) => r.address))
-  const storeOf = (res: TfResource): string | undefined =>
-    referencesOf(expressionsOf(res.address).policy_store_id, declaredAddresses)[0]?.address
+  // The store a policy or schema belongs to: the one it references, unless the plan knows its store id
+  // and that is not the referenced store's own.
+  const storeOf = (res: TfResource): string | undefined => {
+    const address = referencesOf(expressionsOf(res.address).policy_store_id, declaredAddresses)[0]?.address
+    const known = asString(res.values.policy_store_id)
+    const own = asString(declared.find((candidate) => candidate.address === address)?.values.id)
+    return known === undefined || known === own ? address : undefined
+  }
 
   // A schema is part of its store, as it is a property of the store in CloudFormation. One that names
   // no store of this plan stays a resource of its own, which the gate cannot compare.
@@ -901,6 +901,11 @@ export const reduceTerraformShowJson = (
     const tokenised = raw !== undefined && requiredUserPoolId !== undefined ? arn.split(raw).join(USER_POOL_ID_TOKEN) : arn
     return deployedPoolArn(tokenised, region, deployAccount)
   }
+  const poolNodeByArn = new Map(
+    resources
+      .filter((res) => kindByAddress.get(res.address) === 'cognito-user-pool' && asString(res.values.arn) !== undefined)
+      .map((res) => [asString(res.values.arn) as string, refToNode.get(res.address) ?? res.address]),
+  )
   let oauth: OAuthConfig | undefined
   const oauthByClient: Record<string, OAuthConfig> = {}
 
@@ -922,9 +927,10 @@ export const reduceTerraformShowJson = (
     if (kind === 'apigateway-authorizer') {
       const expressions = expressionsOf(res.address)
       const bound = referencesIn(expressions.provider_arns).includes(USER_POOL_ID_VAR_REFERENCE)
-      const providerNodes = referencesOf(expressions.provider_arns, addresses).map((target) => refToNode.get(target.address) ?? target.address)
-      const readArn = (arn: string): string => (bound ? poolArn(arn) : deployedPoolArn(arn, region, deployAccount))
-      values = { ...values, ...namespaceByRef(authorizerRows(res.values, expressions, providerNodes, readArn), ref) }
+      // A known ARN that is a pool of this plan reads as that pool's node, as a `GetAtt` of it does.
+      const readProvider = (arn: string): string =>
+        poolNodeByArn.get(arn) ?? (bound ? poolArn(arn) : deployedPoolArn(arn, region, deployAccount))
+      values = { ...values, ...namespaceByRef(authorizerRows(res.values, expressions, readProvider), ref) }
     }
     if (kind === 'verifiedpermissions-policy-store') {
       const attached = schemaByStore.get(res.address)

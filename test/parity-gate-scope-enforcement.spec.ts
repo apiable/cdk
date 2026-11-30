@@ -862,6 +862,33 @@ describe('parity check — scope-enforcement reading boundaries', () => {
     expect(model(run.cfn).values[row]).toBe('["{unreadable:cfn}"]')
   })
 
+  it.each([
+    ['the whole list', undefined],
+    ['the whole list, written as null', null],
+    ['one entry', [FIXED_POOL, null]],
+  ])('a planned provider list is unreadable when the plan does not know %s, beside a pool of its own', (_name, arns) => {
+    const run = fixedPool()
+    for (const t of [run.cdk, run.cfn]) {
+      addResource(t, 'Pool', 'AWS::Cognito::UserPool', { UserPoolTags: { 'apiable:logical-id': 'pool' } })
+      put(t.Resources, PROVIDERS, [{ 'Fn::GetAtt': ['Pool', 'Arn'] }])
+    }
+    addPlanned(run.terraform, 'pool', 'aws_cognito_user_pool', { tags: { 'apiable:logical-id': 'pool' } })
+    planned(run.terraform, AUTHORIZER).provider_arns = arns
+    run.terraform.configuration.root_module.resources.push({
+      address: AUTHORIZER,
+      type: 'aws_api_gateway_authorizer',
+      expressions: { provider_arns: { references: ['aws_cognito_user_pool.pool.arn', 'aws_cognito_user_pool.pool'] } },
+    })
+    expectFailure(check(run), 'terraform', 'authorizer-provider-arns')
+    expectFailure(check(run), 'terraform', '{unreadable:terraform}')
+  })
+
+  it('a statement whose planned store id is another store does not anchor to the referenced one', () => {
+    const run = channels()
+    planned(run.terraform, 'aws_verifiedpermissions_policy.p0').policy_store_id = 'PSother'
+    expectFailure(check(run), 'terraform', 'in:literal:PSother')
+  })
+
   it('a planned provider list with an entry the plan does not know is unreadable', () => {
     const run = fixedPool()
     planned(run.terraform, AUTHORIZER).provider_arns = [FIXED_POOL, null]

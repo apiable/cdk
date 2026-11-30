@@ -25,6 +25,7 @@ const TAG = 'apiable:logical-id'
 const AUTHZ_POOL = 'apiable-authz-pool'
 const AUTHN_POOL = 'apiable-authn-pool'
 const PRE_TOKEN_FN = 'apiable-pretoken-fn'
+const AUTHZ_POOL_ARN = `arn:aws:cognito-idp:${REGION}:034444869755:userpool/${REGION}_Authz`
 const ISSUER = `https://cognito-idp.${REGION}.amazonaws.com/${AUTHZ_POOL}`
 
 // ── CloudFormation builders (the CDK + CFN channels share this reducer) ────────────────────────
@@ -134,6 +135,7 @@ const tfCognitoStack = (shape: CognitoShape = {}): unknown => {
       type: 'aws_cognito_user_pool',
       values: {
         name: 'authz',
+        arn: AUTHZ_POOL_ARN,
         user_pool_tier: 'ESSENTIALS',
         tags: { [TAG]: AUTHZ_POOL },
         lambda_config: [{ pre_token_generation_config: [{ lambda_version: 'V3_0', lambda_arn: 'arn:aws:lambda:eu-central-1:034444869755:function:pretokengen' }] }],
@@ -156,7 +158,7 @@ const tfCognitoStack = (shape: CognitoShape = {}): unknown => {
     {
       address: 'aws_api_gateway_authorizer.authz',
       type: 'aws_api_gateway_authorizer',
-      values: { name: 'authz-authorizer', type: 'COGNITO_USER_POOLS', identity_source: 'method.request.header.Authorization' },
+      values: { name: 'authz-authorizer', type: 'COGNITO_USER_POOLS', identity_source: 'method.request.header.Authorization', provider_arns: [AUTHZ_POOL_ARN] },
     },
   ]
   const config = [
