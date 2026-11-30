@@ -1,4 +1,5 @@
 /** The scope-enforcement authorizer's own decisions, with the issuer and the decision service stood in. */
+import { generateKeyPairSync } from 'crypto'
 import { readdirSync, readFileSync, statSync } from 'fs'
 import * as path from 'path'
 import {
@@ -176,6 +177,9 @@ describe('a token that fails verification', () => {
     ['a token whose header is not readable', `!!.${edited.split('.')[1]}.${signature}`, 'malformed'],
     ['a token whose expiry is not a number', rs256(keys, { ...everyScope, exp: 'never' }), 'expired'],
     ['a token whose issue time is not a number', rs256(keys, { ...everyScope, iat: 'then' }), 'invalid_claim'],
+    ['a token naming no issuer', rs256(keys, { ...everyScope, iss: undefined }), 'wrong_issuer'],
+    ['a token listing the issuer among others', rs256(keys, { ...everyScope, iss: [ISSUER, 'https://other.example.com'] }), 'wrong_issuer'],
+    ['a token whose not-before is not a number', rs256(keys, { ...everyScope, nbf: 'later' }), 'not_yet_valid'],
     ['a token demanding an unknown header extension', rs256(keys, everyScope, { crit: ['x'], x: 1 }), 'unsupported_algorithm'],
   ])('answers 401 to %s, logs only its class, and asks for no decision', async (_name, token, failure) => {
     const authorizer = startAuthorizer(keys)
@@ -229,6 +233,63 @@ describe('when a dependency fails', () => {
       expect(authorizer.lines()).toEqual([{ fault: 'ours', dependency: 'verified_permissions', error: name }])
     },
   )
+})
+
+describe("the issuer's keys over the life of a container", () => {
+  const after = (seconds: number) => {
+    const later = Date.now() + seconds * 1000
+    jest.spyOn(Date, 'now').mockReturnValue(later)
+  }
+  const rotated = keyPair('key-2')
+  const rotatedToken = () => rs256(rotated, claims({ scope: 'orders:read' }))
+
+  it('picks up a new signing key once the last read is 30 seconds old', async () => {
+    const authorizer = startAuthorizer(keys)
+    await authorizer.call(reader())
+    authorizer.served[JWKS_URI] = publishedKeys(keys, rotated)
+    after(31)
+    expect(effect(await authorizer.call(rotatedToken()))).toBe('Allow')
+  })
+
+  it('stops trusting a withdrawn key after ten minutes', async () => {
+    const authorizer = startAuthorizer(keys)
+    await authorizer.call(reader())
+    authorizer.served[JWKS_URI] = publishedKeys(rotated)
+    after(601)
+    await expect(authorizer.call(reader())).rejects.toThrow(unauthenticated)
+  })
+
+  it('answers our error, never Allow, when kept keys are too old and cannot be read again', async () => {
+    const authorizer = startAuthorizer(keys)
+    await authorizer.call(reader())
+    delete authorizer.served[JWKS_URI]
+    after(601)
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.decisions).toHaveLength(1)
+  })
+
+  // contract: S16
+  it('reads the keys again after a read that failed', async () => {
+    const authorizer = startAuthorizer(keys)
+    delete authorizer.served[JWKS_URI]
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    authorizer.served[JWKS_URI] = publishedKeys(keys)
+    expect(effect(await authorizer.call(reader()))).toBe('Allow')
+  })
+
+  it('answers our error when the keys address redirects without end', async () => {
+    const authorizer = startAuthorizer(keys)
+    authorizer.served[JWKS_URI] = { status: 302, location: JWKS_URI }
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.fetched.filter((url) => url === JWKS_URI)).toHaveLength(4)
+  })
+
+  it('answers our error when the published key is too short to trust', async () => {
+    const short = { ...generateKeyPairSync('rsa', { modulusLength: 1024 }), kid: 'key-1' }
+    const authorizer = startAuthorizer(short)
+    await expect(authorizer.call(rs256(short, claims({ scope: 'orders:read' })))).rejects.toThrow(ourError)
+    expect(authorizer.decisions).toHaveLength(0)
+  })
 })
 
 describe('what an allow covers', () => {
