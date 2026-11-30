@@ -94,7 +94,7 @@ const trustedIssuer = () => {
   return discovery
 }
 
-// What a refused token is logged as, by the library's error code. An error not listed is our fault, not the token's.
+// The log class of each verification failure, by the library's error code. An unlisted error is our fault, not the token's.
 const VERIFICATION_CLASSES = {
   ERR_JWT_EXPIRED: 'expired',
   ERR_JWS_SIGNATURE_VERIFICATION_FAILED: 'bad_signature',
