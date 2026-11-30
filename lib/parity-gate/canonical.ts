@@ -387,3 +387,32 @@ export const SCOPE_LIST_VAR_KEY = 'scope_list'
 /** The launch input carrying the egress pin's address range, spelled as in the gateway-role construct and module. */
 export const EGRESS_PIN_PARAMETER = 'ApiableEgressCidr'
 export const EGRESS_PIN_VAR_KEY = 'egress_cidr'
+
+/** The launch input naming the REST API an authorizer is added to, and the Terraform module's variable. */
+export const REST_API_ID_PARAMETER = 'RestApiId'
+export const REST_API_ID_VAR_KEY = 'rest_api_id'
+
+export const REST_API_ID_TOKEN = '{rest-api-id}'
+export const AUTHORIZER_ID_TOKEN = '{authorizer-id}'
+
+/**
+ * A grant with the REST API's id and the artifact's own authorizer id read as tokens, wherever each
+ * channel spells them. An authorizer id is replaced only as the authorizer of an `execute-api` ARN.
+ */
+export const canonicaliseRestApiGrant = <G extends { readonly resources: readonly string[]; readonly sourceArn?: string }>(
+  grant: G,
+  restApiId: string | undefined,
+  authorizerIds: readonly string[],
+): G => {
+  if (restApiId === undefined) return grant
+  const read = (arn: string): string =>
+    authorizerIds.reduce(
+      (text, id) => (text.endsWith(`/authorizers/${id}`) ? `${text.slice(0, -id.length)}${AUTHORIZER_ID_TOKEN}` : text),
+      arn.split(restApiId).join(REST_API_ID_TOKEN),
+    )
+  return {
+    ...grant,
+    resources: grant.resources.map(read),
+    ...(grant.sourceArn !== undefined ? { sourceArn: read(grant.sourceArn) } : {}),
+  }
+}

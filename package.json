@@ -18,6 +18,7 @@
     "synth:launchstack:usagelogs-stream": "bash synth-launchstack.sh apiable-usagelogs-stream",
     "synth:launchstack:usagetokens-stream": "bash synth-launchstack.sh apiable-usagetokens-stream",
     "synth:launchstack:usage-events": "bash synth-launchstack.sh apiable-usage-events",
+    "synth:launchstack:scope-enforcement-oidc": "bash synth-launchstack.sh apiable-scope-enforcement-oidc",
     "publish:terraform": "bash publish-terraform.sh",
     "publish:terraform:cognito-pool-role": "bash publish-terraform.sh apiable-cognito-pool-role",
     "publish:terraform:logs-bucket": "bash publish-terraform.sh apiable-logs-bucket",
@@ -26,9 +27,11 @@
     "publish:terraform:usagelogs-stream": "bash publish-terraform.sh apiable-usagelogs-stream",
     "publish:terraform:usagetokens-stream": "bash publish-terraform.sh apiable-usagetokens-stream",
     "publish:terraform:usage-events": "bash publish-terraform.sh apiable-usage-events",
+    "publish:terraform:scope-enforcement-oidc": "bash publish-terraform.sh apiable-scope-enforcement-oidc",
     "cdk": "cdk"
   },
   "devDependencies": {
+    "@cedar-policy/cedar-wasm": "^4.15.0",
     "@types/jest": "^29.5.12",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "20.11.30",

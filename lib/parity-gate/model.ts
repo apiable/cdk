@@ -166,6 +166,16 @@ export interface LaunchValues {
 export interface ReduceOptions {
   readonly launch?: LaunchValues
   /**
+   * The Terraform channel only: the module builds the schema and the scope list from this one required
+   * variable, instead of taking each through a launch input of its own.
+   */
+  readonly mappingInput?: string
+  /**
+   * The REST API the CDK and Terraform channels were built for. Given, that id (and the published
+   * template's required `RestApiId`) and the stack's own authorizer id reduce to shared tokens in grants.
+   */
+  readonly restApiId?: string
+  /**
    * The CDK channel only: the package synthesized with no address range given, from which the
    * construct's own default is read. Needed whenever the run is given an `egressCidr`.
    */

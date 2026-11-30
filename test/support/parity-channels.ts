@@ -1,3 +1,4 @@
+import * as fs from 'fs'
 import * as path from 'path'
 import * as cdk from 'aws-cdk-lib'
 import { buildPublishedStack as buildGatewayRoleStack } from '@apiable/cdk-gateway-role'
@@ -7,6 +8,8 @@ import { buildPublishedStack as buildCognitoPoolStack } from '@apiable/cdk-cogni
 import { buildPublishedStack as buildLambdaAuthorizerStack } from '@apiable/cdk-lambda-authorizer'
 import { buildPublishedStack as buildUsageLogsStreamStack, buildPublishedTokensStack as buildUsageTokensStreamStack } from '@apiable/cdk-usagelogs-stream'
 import { buildPublishedStack as buildUsageEventsStack } from '@apiable/cdk-usage-events'
+import { ScopeEnforcementOidc, launchValues } from '@apiable/cdk-scope-enforcement-oidc'
+import type { ReduceOptions } from '@apiable/parity-gate'
 import { publishedTemplatePath } from './published-template'
 
 const FIXTURES = path.join(__dirname, '..', 'fixtures', 'parity-gate')
@@ -18,6 +21,8 @@ export interface ParityChannelRow {
   readonly publishedCfn: string
   readonly tfFixture: string
   readonly tfRegion: string
+  /** The launch values and bindings of a construct whose rules are launch inputs, per channel. */
+  readonly options?: Readonly<Partial<Record<'cdk' | 'cfn' | 'terraform', ReduceOptions>>>
   /** Region handed to the CDK and published-CFN reducers; unset where that construct's spec reduces them region-less. */
   readonly cfnRegion?: string
   /** The committed fixture's deploying account (CI regenerates it credentialed), so its tenant root tokenises like AWS::AccountId. */
@@ -96,6 +101,34 @@ export const USAGE_EVENTS: ParityChannelRow = {
   tfDeployAccount: '111111111111',
 }
 
+const SCOPE_INPUTS = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'scope-enforcement-oidc-inputs.json'), 'utf8'))
+const SCOPE_LAUNCH = launchValues({ mapping: SCOPE_INPUTS.mapping, issuerUrl: SCOPE_INPUTS.issuer_url })
+const SCOPE_OPTIONS: ReduceOptions = {
+  launch: { schema: SCOPE_LAUNCH.CedarSchema, scopes: SCOPE_LAUNCH.ScopeList.split(',') },
+  restApiId: SCOPE_INPUTS.rest_api_id,
+}
+
+export const SCOPE_ENFORCEMENT_OIDC: ParityChannelRow = {
+  construct: 'apiable-scope-enforcement-oidc',
+  buildCdk: (app) => {
+    const stack = new cdk.Stack(app, 'scope-enforcement-oidc', { env: { region: 'eu-central-1', account: '111111111111' } })
+    new ScopeEnforcementOidc(stack, 'Enforcement', {
+      mapping: SCOPE_INPUTS.mapping,
+      issuerUrl: SCOPE_INPUTS.issuer_url,
+      restApiId: SCOPE_INPUTS.rest_api_id,
+      gatewayRoleName: SCOPE_INPUTS.gateway_role_name,
+    })
+    return stack
+  },
+  publishedCfn: publishedTemplatePath('apiable-scope-enforcement-oidc'),
+  // CI sets this to a plan it has just built from the module, in place of the committed one.
+  tfFixture: process.env.SCOPE_ENFORCEMENT_TF_SHOW ?? path.join(FIXTURES, 'terraform-scope-enforcement-oidc-show.json'),
+  tfRegion: 'eu-central-1',
+  cfnRegion: 'eu-central-1',
+  tfDeployAccount: '111111111111',
+  options: { cdk: SCOPE_OPTIONS, cfn: SCOPE_OPTIONS, terraform: { ...SCOPE_OPTIONS, mappingInput: 'mapping' } },
+}
+
 export const PARITY_CHANNELS: readonly ParityChannelRow[] = [
   GATEWAY_ROLE,
   COGNITO_POOL_ROLE,
@@ -105,4 +138,5 @@ export const PARITY_CHANNELS: readonly ParityChannelRow[] = [
   USAGELOGS_STREAM,
   USAGETOKENS_STREAM,
   USAGE_EVENTS,
+  SCOPE_ENFORCEMENT_OIDC,
 ]

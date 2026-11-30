@@ -1,0 +1,11 @@
+{
+  "name": "apiable-scope-enforcement-oidc-authorizer",
+  "version": "1.0.0",
+  "description": "REQUEST authorizer: verifies an OIDC access token and asks Amazon Verified Permissions to decide",
+  "main": "index.mjs",
+  "type": "module",
+  "license": "ISC",
+  "dependencies": {
+    "aws-jwt-verify": "5.2.1"
+  }
+}

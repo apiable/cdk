@@ -62,6 +62,8 @@ import {
   EXTERNAL_ID_VAR_REFERENCE,
   USER_POOL_ID_TOKEN,
   USER_POOL_ID_VAR_KEY,
+  REST_API_ID_VAR_KEY,
+  canonicaliseRestApiGrant,
   USER_POOL_ID_VAR_REFERENCE,
   LOGS_BUCKET_VAR_REFERENCE,
   missingDeclaredId,
@@ -399,11 +401,12 @@ const storeSchema = (
   expressions: Record<string, unknown>,
   inputs: PlanInputs,
   launchSchema: string | undefined,
+  schemaInput: string,
 ): { value: string; defect?: string } => {
   const expression = block(expressions.definition).value
   const defect =
-    launchSchema !== undefined && !takenFromNamedInput(expression, CEDAR_SCHEMA_VAR_KEY, inputs)
-      ? `the decision store schema is not taken from its named launch input var.${CEDAR_SCHEMA_VAR_KEY} with no default`
+    launchSchema !== undefined && !takenFromNamedInput(expression, schemaInput, inputs)
+      ? `the decision store schema is not taken from its named launch input var.${schemaInput} with no default`
       : undefined
   if (schema === undefined) return { value: NO_SCHEMA, defect }
   if (launchSchema === undefined && inputsReadBy(expression).length > 0) return { value: unreadable('terraform'), defect }
@@ -829,9 +832,10 @@ export const reduceTerraformShowJson = (
     if (statement.defect !== undefined) defects.push(statement.defect)
     const configuration = configurationOf(res.address)
     const loop = configuration.for_each_expression ?? configuration.count_expression
-    if (options.launch?.scopes !== undefined && !takenFromNamedInput(loop, SCOPE_LIST_VAR_KEY, inputs)) {
+    const scopesInput = options.mappingInput ?? SCOPE_LIST_VAR_KEY
+    if (options.launch?.scopes !== undefined && !takenFromNamedInput(loop, scopesInput, inputs)) {
       defects.push(
-        `permission statement ${statement.ref} is not made by a loop over the named launch input var.${SCOPE_LIST_VAR_KEY} with no default`,
+        `permission statement ${statement.ref} is not made by a loop over the named launch input var.${scopesInput} with no default`,
       )
     }
   }
@@ -869,6 +873,11 @@ export const reduceTerraformShowJson = (
     // (KNOWN GAP: it matches no log stream, so logs:PutLogEvents on it grants nothing, but the published
     // stream modules carry it and their frozen parity rows assert parity; telling the two apart is a
     // pending decision, see the 024-3-6 Copilot triage).
+    // A grant on a decision store names its computed ARN, the CloudFormation channel's `GetAtt` of it.
+    if (kindByAddress.get(res.address) === 'verifiedpermissions-policy-store') {
+      const storeArn = normaliseLogical(tfResolve(res.values.arn), region)
+      if (storeArn !== '') arnToNode.set(storeArn, refToNode.get(res.address) ?? res.address)
+    }
     if (kindByAddress.get(res.address) === 'logs-log-group') {
       const logGroupName = normaliseLogical(tfResolve(res.values.name), region)
       if (logGroupName !== '') {
@@ -946,7 +955,9 @@ export const reduceTerraformShowJson = (
     }
     if (kind === 'verifiedpermissions-policy-store') {
       const attached = schemaByStore.get(res.address)
-      const schema = storeSchema(attached, attached === undefined ? {} : expressionsOf(attached.address), inputs, options.launch?.schema)
+      const schemaExpressions = attached === undefined ? {} : expressionsOf(attached.address)
+      const schemaInput = options.mappingInput ?? CEDAR_SCHEMA_VAR_KEY
+      const schema = storeSchema(attached, schemaExpressions, inputs, options.launch?.schema, schemaInput)
       values[`policy-store-validation-mode:${ref}`] = storeValidationMode(res.values, expressionsOf(res.address))
       values[`policy-store-schema:${ref}`] = schema.value
       if (schema.defect !== undefined) defects.push(schema.defect)
@@ -1104,12 +1115,21 @@ export const reduceTerraformShowJson = (
     edges.push({ from: outputRef, to: refToNode.get(target.address) ?? target.address, relation: `exports:${attr}` })
   }
 
+  // The REST API id reads as its token only where the module takes it from the required variable.
+  const restApiId =
+    options.restApiId !== undefined && inputs.value(REST_API_ID_VAR_KEY) === options.restApiId && inputs.requiredWithoutDefault(REST_API_ID_VAR_KEY)
+      ? options.restApiId
+      : undefined
+  const authorizerIds = resources
+    .filter((res) => kindByAddress.get(res.address) === 'apigateway-authorizer')
+    .flatMap((res) => asString(res.values.id) ?? [])
+
   return {
     channel,
     wellFormed,
     graph: { nodes, edges },
     values,
-    grants,
+    grants: grants.map((grant) => canonicaliseRestApiGrant(grant, restApiId, authorizerIds)),
     secrets,
     oauth,
     ...(Object.keys(oauthByClient).length > 0 ? { oauthByClient } : {}),

@@ -1,0 +1,266 @@
+/** The scope-enforcement authorizer's own decisions, with the issuer and the decision service stood in. */
+import {
+  Authorizer,
+  DISCOVERY,
+  ISSUER,
+  JWKS_URI,
+  METHOD_ARN_BASE,
+  claims,
+  hmacWithPublicKey,
+  issuerDocuments,
+  keyPair,
+  now,
+  rs256,
+  startAuthorizer,
+  unsigned,
+} from './support/scope-enforcement-authorizer'
+
+const keys = keyPair('key-1')
+const reader = (extra: Record<string, unknown> = {}) => rs256(keys, claims({ scope: 'orders:read', ...extra }))
+
+const effect = (answer: any): string => answer.policyDocument.Statement[0].Effect
+const resourceOf = (answer: any): string => answer.policyDocument.Statement[0].Resource
+const unauthenticated = 'Unauthorized'
+const ourError = 'AuthorizerFailure'
+
+afterEach(() => jest.restoreAllMocks())
+
+describe("the issuer's keys come from its discovery document", () => {
+  // contract: S7
+  it('reads the keys address from the discovery document and ignores the audience', async () => {
+    const authorizer = startAuthorizer(keys)
+    for (const aud of [undefined, 'one', ['two', 'three']]) {
+      expect(effect(await authorizer.call(reader({ aud })))).toBe('Allow')
+    }
+    expect(authorizer.fetched).toEqual([DISCOVERY, JWKS_URI])
+  })
+
+  // contract: S7
+  it.each([
+    ['names the issuer with a trailing slash', { body: JSON.stringify({ issuer: `${ISSUER}/`, jwks_uri: JWKS_URI }) }, 'issuer_mismatch'],
+    ['names another host', { body: JSON.stringify({ issuer: 'https://other.example.com', jwks_uri: JWKS_URI }) }, 'issuer_mismatch'],
+    ['cannot be fetched', { status: 503 }, 'unreachable'],
+    ['is not a document', { body: '<html></html>' }, 'invalid_document'],
+    ['names no keys', { body: JSON.stringify({ issuer: ISSUER }) }, 'no_jwks_uri'],
+    ['names keys at an insecure address', { body: JSON.stringify({ issuer: ISSUER, jwks_uri: 'http://issuer.example.com/keys' }) }, 'no_jwks_uri'],
+    ['redirects to an insecure address', { status: 302, location: 'http://issuer.example.com/discovery' }, 'unreachable'],
+  ])('refuses every call as our error when the discovery document %s, and tries again next time', async (_name, served, reason) => {
+    const authorizer = startAuthorizer(keys)
+    authorizer.served[DISCOVERY] = served
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.lines()).toContainEqual(expect.objectContaining({ fault: 'ours', class: 'discovery_failed', reason }))
+    expect(authorizer.decisions).toHaveLength(0)
+
+    Object.assign(authorizer.served, issuerDocuments(keys))
+    expect(effect(await authorizer.call(reader()))).toBe('Allow')
+  })
+
+  // contract: S7
+  it('logs both issuer names for a mismatch', async () => {
+    const authorizer = startAuthorizer(keys)
+    authorizer.served[DISCOVERY] = { body: JSON.stringify({ issuer: `${ISSUER}/`, jwks_uri: JWKS_URI }) }
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.lines()[0]).toMatchObject({ configuredIssuer: ISSUER, documentIssuer: `${ISSUER}/` })
+  })
+
+  // contract: S7
+  it('refuses as our error when the keys redirect to an insecure address', async () => {
+    const authorizer = startAuthorizer(keys)
+    authorizer.served[JWKS_URI] = { status: 301, location: 'http://issuer.example.com/keys' }
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.fetched).not.toContain('http://issuer.example.com/keys')
+    expect(authorizer.decisions).toHaveLength(0)
+  })
+
+  // contract: S7
+  it('refuses as our error when the configured issuer is not secure at start, without fetching it', async () => {
+    const authorizer = startAuthorizer(keys, { ISSUER_URL: 'http://issuer.example.com' })
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.fetched).toHaveLength(0)
+  })
+
+  // contract: S7
+  it('keeps a successful discovery, so a later outage of the document changes nothing', async () => {
+    const authorizer = startAuthorizer(keys)
+    await authorizer.call(reader())
+    delete authorizer.served[DISCOVERY]
+    expect(effect(await authorizer.call(reader()))).toBe('Allow')
+    expect(authorizer.fetched.filter((url) => url === DISCOVERY)).toHaveLength(1)
+  })
+})
+
+describe("the caller's scopes", () => {
+  const write = (authorizer: Authorizer, extra: Record<string, unknown>) =>
+    authorizer.call(rs256(keys, claims(extra)), 'POST')
+
+  // contract: S8
+  it.each([
+    ['a space-separated string', { scope: 'openid orders:write' }, 'Allow'],
+    ['an array', { scope: ['orders:write'] }, 'Allow'],
+    ['an scp array when there is no scope', { scp: ['orders:write'] }, 'Allow'],
+    ['scp beside a scope without it', { scope: 'orders:read', scp: ['orders:write'] }, 'Deny'],
+    ['scp beside a scope that is a number', { scope: 5, scp: ['orders:write'] }, 'Deny'],
+    ['an object', { scope: { 'orders:write': true } }, 'Deny'],
+    ['an array holding a number', { scope: ['orders:write', 1] }, 'Deny'],
+    ['neither claim', {}, 'Deny'],
+  ])('reads %s', async (_name, extra, expected) => {
+    const authorizer = startAuthorizer(keys)
+    expect(effect(await write(authorizer, extra))).toBe(expected)
+    expect(authorizer.decisions[0].context.contextMap.scopes.set).toBeDefined()
+  })
+
+  // contract: S8
+  it.each(['orders:read-all', 'my-orders:read', 'Orders:Read'])('does not count %s as the mapped scope', async (scope) => {
+    const authorizer = startAuthorizer(keys)
+    expect(effect(await authorizer.call(rs256(keys, claims({ scope }))))).toBe('Deny')
+  })
+})
+
+describe('the client', () => {
+  // contract: S9
+  it('is the configured claim, with no fallback', async () => {
+    const authorizer = startAuthorizer(keys)
+    const withoutClient = reader({ client_id: undefined, azp: 'azp-1', sub: 'sub-1' })
+    expect(effect(await authorizer.call(withoutClient))).toBe('Deny')
+    expect(authorizer.lines()).toContainEqual(expect.objectContaining({ missing: 'principal_claim', action: 'get /orders/{proxy+}' }))
+    expect(authorizer.decisions).toHaveLength(0)
+
+    await authorizer.call(reader())
+    expect(authorizer.decisions[0].principal).toEqual({ entityType: 'ScopeEnforcement::Client', entityId: 'client-1' })
+  })
+
+  // contract: S9
+  it('is azp when azp is configured', async () => {
+    const authorizer = startAuthorizer(keys, { PRINCIPAL_CLAIM: 'azp' })
+    expect(effect(await authorizer.call(reader({ client_id: undefined, azp: 'azp-1' })))).toBe('Allow')
+    expect(authorizer.decisions[0].principal.entityId).toBe('azp-1')
+    expect(effect(await authorizer.call(reader()))).toBe('Deny')
+  })
+})
+
+describe('a token that fails verification', () => {
+  const forger = keyPair('key-1')
+  const everyScope = claims({ scope: 'orders:read orders:write invoices:read' })
+  const [header, , signature] = rs256(keys, everyScope).split('.')
+  const edited = `${header}.${Buffer.from(JSON.stringify({ ...everyScope, client_id: 'other' })).toString('base64url')}.${signature}`
+
+  // contract: S23
+  it.each([
+    ['an expired token', rs256(keys, { ...everyScope, exp: now() - 10 }), 'expired'],
+    ['a token without an expiry', rs256(keys, { ...everyScope, exp: undefined }), 'expired'],
+    ['a token not yet valid', rs256(keys, { ...everyScope, nbf: now() + 600 }), 'not_yet_valid'],
+    ['a token of another issuer', rs256(keys, { ...everyScope, iss: 'https://other.example.com' }), 'wrong_issuer'],
+    ['an edited payload', edited, 'bad_signature'],
+    ["a forger's own key, carried in the header", rs256(forger, everyScope, { jwk: forger.publicKey.export({ format: 'jwk' }), jku: 'https://forger.example.com/keys' }), 'bad_signature'],
+    ['an unsigned token', unsigned(everyScope, 'key-1'), 'malformed'],
+    ['a token declaring no algorithm', `${unsigned(everyScope, 'key-1')}${signature}`, 'unsupported_algorithm'],
+    ["an HMAC token over the issuer's public key", hmacWithPublicKey(keys, everyScope), 'unsupported_algorithm'],
+    ['an unknown key', rs256(keyPair('key-2'), everyScope), 'unknown_key'],
+    ['something that is not a token', 'not-a-token', 'malformed'],
+  ])('answers 401 to %s, logs only its class, and asks for no decision', async (_name, token, failure) => {
+    const authorizer = startAuthorizer(keys)
+    await expect(authorizer.call(token)).rejects.toThrow(unauthenticated)
+    expect(authorizer.lines()).toEqual([{ class: failure }])
+    expect(authorizer.decisions).toHaveLength(0)
+    expect(authorizer.fetched.every((url) => url === DISCOVERY || url === JWKS_URI)).toBe(true)
+  })
+
+  it('answers 401 to a call with no token without reaching the issuer', async () => {
+    const authorizer = startAuthorizer(keys)
+    await expect(authorizer.call(undefined)).rejects.toThrow(unauthenticated)
+    expect(authorizer.fetched).toHaveLength(0)
+  })
+})
+
+describe('when a dependency fails', () => {
+  // contract: S16
+  it("answers our error, never 401 or Allow, when the issuer's keys cannot be fetched", async () => {
+    const authorizer = startAuthorizer(keys)
+    delete authorizer.served[JWKS_URI]
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.lines()).toContainEqual(expect.objectContaining({ fault: 'ours', dependency: 'issuer_keys' }))
+    expect(authorizer.decisions).toHaveLength(0)
+  })
+
+  // contract: S16
+  it.each(['ThrottlingException', 'InternalServerException', 'ResourceNotFoundException'])(
+    'answers our error when the decision service answers %s',
+    async (name) => {
+      const authorizer = startAuthorizer(keys)
+      authorizer.decisionError = name
+      await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+      expect(authorizer.lines()).toEqual([{ fault: 'ours', dependency: 'verified_permissions', error: name }])
+    },
+  )
+})
+
+describe('what an allow covers', () => {
+  // contract: S17
+  it('names the called method and route only, never every route of the stage', async () => {
+    const authorizer = startAuthorizer(keys)
+    const allow = await authorizer.call(reader(), 'GET', '/orders/{proxy+}', '/orders/42/lines')
+    expect(resourceOf(allow)).toBe(`${METHOD_ARN_BASE}/GET/orders/*`)
+    expect(allow.usageIdentifierKey).toBe('key-for-client-1')
+  })
+
+  // contract: S18
+  it('turns each path parameter into a wildcard inside its own route', async () => {
+    const authorizer = startAuthorizer(keys)
+    const token = reader({ scope: 'invoices:read' })
+    const allow = await authorizer.call(token, 'GET', '/invoices/{id}', '/invoices/7')
+    expect(resourceOf(allow)).toBe(`${METHOD_ARN_BASE}/GET/invoices/*`)
+  })
+
+  it('carries no usage plan key when the token has none', async () => {
+    const authorizer = startAuthorizer(keys)
+    const allow = await authorizer.call(reader({ apiable_api_key: undefined }))
+    expect(allow).not.toHaveProperty('usageIdentifierKey')
+  })
+
+  it('denies a method and route the mapping does not name, even to a caller with every scope', async () => {
+    const authorizer = startAuthorizer(keys)
+    const token = reader({ scope: 'orders:read orders:write invoices:read' })
+    expect(effect(await authorizer.call(token, 'OPTIONS'))).toBe('Deny')
+    expect(effect(await authorizer.call(token, 'GET', '/reports', '/reports'))).toBe('Deny')
+  })
+})
+
+describe('what is logged', () => {
+  const secretFree = (lines: Record<string, any>[], token: string) => {
+    const text = JSON.stringify(lines)
+    for (const secret of [token, token.split('.')[1], 'key-for-client-1', 'orders:write openid', 'person@example.com']) {
+      expect(text).not.toContain(secret)
+    }
+  }
+
+  // contract: S22
+  it('carries the client, action, decision, determining rules and decision time, and no secret', async () => {
+    const authorizer = startAuthorizer(keys)
+    const token = reader({ scope: 'orders:write openid', email: 'person@example.com' })
+    await authorizer.call(token, 'POST')
+    await authorizer.call(token, 'GET')
+    await authorizer.call(token, 'OPTIONS')
+    const [allow, deny, unmapped] = authorizer.lines()
+    expect(allow).toEqual({
+      clientId: 'client-1',
+      action: 'post /orders/{proxy+}',
+      decision: 'ALLOW',
+      determiningPolicies: [expect.any(String)],
+      avpMs: expect.any(Number),
+      verifyMs: expect.any(Number),
+    })
+    expect(deny).toMatchObject({ decision: 'DENY', determiningPolicies: [] })
+    expect(unmapped).toMatchObject({ decision: 'DENY', action: 'options /orders/{proxy+}' })
+    secretFree(authorizer.lines(), token)
+  })
+
+  // contract: S22
+  it('carries no secret on the paths that are our error or a missing claim', async () => {
+    const authorizer = startAuthorizer(keys)
+    const token = reader({ client_id: undefined, sub: 'person@example.com' })
+    await authorizer.call(token)
+    authorizer.decisionError = 'ThrottlingException'
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    secretFree(authorizer.lines(), token)
+  })
+})

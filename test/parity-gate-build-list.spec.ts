@@ -18,11 +18,24 @@ const channelsFor = (construct: string): ParityChannelRow => {
 }
 
 const cdkModel = (row: ParityChannelRow): ChannelModel =>
-  reduceCloudFormation(Template.fromStack(row.buildCdk(new cdk.App())).toJSON(), 'cdk', row.cfnRegion)
+  // A row with launch options is synthesized for a named account, which its published template names `AWS::AccountId`.
+  reduceCloudFormation(
+    Template.fromStack(row.buildCdk(new cdk.App())).toJSON(),
+    'cdk',
+    row.cfnRegion,
+    row.options && row.tfDeployAccount,
+    row.options?.cdk,
+  )
 const cfnModel = (row: ParityChannelRow): ChannelModel =>
-  reduceCloudFormation(JSON.parse(fs.readFileSync(row.publishedCfn, 'utf8')), 'cfn', row.cfnRegion)
+  reduceCloudFormation(JSON.parse(fs.readFileSync(row.publishedCfn, 'utf8')), 'cfn', row.cfnRegion, undefined, row.options?.cfn)
 const tfModel = (row: ParityChannelRow): ChannelModel =>
-  reduceTerraformShowJson(JSON.parse(fs.readFileSync(row.tfFixture, 'utf8')), 'terraform', row.tfRegion, row.tfDeployAccount)
+  reduceTerraformShowJson(
+    JSON.parse(fs.readFileSync(row.tfFixture, 'utf8')),
+    'terraform',
+    row.tfRegion,
+    row.tfDeployAccount,
+    row.options?.terraform,
+  )
 
 describe('the parity check compares every construct in the build list', () => {
   // contract: 024-3-3 S20

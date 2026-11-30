@@ -42,6 +42,8 @@ import {
 } from './model'
 import {
   canonicaliseAuthorizerName,
+  canonicaliseRestApiGrant,
+  REST_API_ID_PARAMETER,
   CEDAR_SCHEMA_PARAMETER,
   EGRESS_PIN_PARAMETER,
   SCOPE_LIST_PARAMETER,
@@ -963,6 +965,13 @@ export const reduceCloudFormation = (
   // Pooled per pin, not keyed per resource, so two policies never overwrite each other's range.
   Object.assign(values, egressValues(egress, channel, options, region, deployAccount))
 
+  // The published template spells the REST API as its required parameter, a synthesized one as the id itself.
+  const restApiId =
+    options.restApiId === undefined ? undefined : hasNoDefault(declarations, REST_API_ID_PARAMETER) ? `@ref:${REST_API_ID_PARAMETER}` : options.restApiId
+  const authorizerIds = Object.entries(resources)
+    .filter(([, res]) => canonicalCfnKind(res.type) === 'apigateway-authorizer')
+    .map(([id]) => `@ref:${id}`)
+
   for (const [name, spec] of Object.entries(expandedOutputs.entries)) {
     const targets = resourceRefsIn(asRecord(spec).Value, resourceIds)
     if (targets.length === 0) continue
@@ -980,7 +989,7 @@ export const reduceCloudFormation = (
     wellFormed,
     graph: { nodes, edges },
     values,
-    grants,
+    grants: grants.map((grant) => canonicaliseRestApiGrant(grant, restApiId, authorizerIds)),
     secrets,
     oauth,
     ...(Object.keys(oauthByClient).length > 0 ? { oauthByClient } : {}),
