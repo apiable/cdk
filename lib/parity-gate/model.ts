@@ -142,10 +142,41 @@ export interface ChannelModel {
    * the gate so the collision can never pass as parity. Optional so a hand-built model carries none.
    */
   readonly identityCollisions?: readonly string[]
+  /**
+   * Rules a single channel breaks on its own, whatever the others hold: a value not taken through its
+   * named launch input, or a permission statement whose scope cannot be told. Each fails the gate.
+   */
+  readonly defects?: readonly string[]
 }
 
+/**
+ * The launch values the CDK and Terraform channels of a run were built from. Pass the same values to
+ * every channel's reducer. A value given here must reach the published template and the Terraform
+ * module through its named input.
+ */
+export interface LaunchValues {
+  /** The Cedar schema, as the text the launch input carries. */
+  readonly schema?: string
+  /** The scope list a published template loops over. */
+  readonly scopes?: readonly string[]
+  /** The address range of the egress pin, when the run does not use the default. */
+  readonly egressCidr?: string
+}
+
+export interface ReduceOptions {
+  readonly launch?: LaunchValues
+  /**
+   * The CDK channel only: the package synthesized with no address range given, from which the
+   * construct's own default is read. Needed whenever the run is given an `egressCidr`.
+   */
+  readonly packageDefaultTemplate?: unknown
+}
+
+/** A setting a channel does not let the gate read. Distinct per channel, so it never compares equal. */
+export const unreadable = (channel: Channel): string => `{unreadable:${channel}}`
+
 /** The tier a divergence was found on, for the report. */
-export type DivergenceTier = 'wellformed' | 'graph' | 'value' | 'permission' | 'secret' | 'oauth'
+export type DivergenceTier = 'wellformed' | 'graph' | 'value' | 'permission' | 'secret' | 'oauth' | 'uncomparable' | 'rule'
 
 /** A single disagreement between channels, naming the divergent piece and the channels at odds. */
 export interface Divergence {
@@ -317,3 +348,68 @@ export const discoveryValueRows = (
     [`oauth-discovery-token:${poolRef}`]: stable(discovery.tokenEndpoint),
   }
 }
+
+/** The token an address range is replaced by in a grant; the range itself is compared by the egress-pin rows. */
+export const EGRESS_RANGE_TOKEN = '{egress-range}'
+
+/** What one channel's egress pin applies in this run, and what it applies when no range is given. */
+export interface EgressRange {
+  readonly pin: string
+  readonly resolved: string
+  readonly default: string
+}
+
+/** The grant a pin belongs to, spelled without its range, so a pin is matched to the same statement across channels. */
+export const egressPinKey = (grant: PermissionGrant, operator: string): string =>
+  `${grant.ref} ${grant.effect} ${grant.actions.join(',')} on ${grant.resources.join(',')} under ${operator} ${grant.condition ?? ''}`
+
+/**
+ * The two rows of every egress pin. Statements sharing a pin key pool their ranges as a sorted list, so
+ * none is overwritten by another.
+ */
+export const egressRows = (ranges: readonly EgressRange[]): Record<string, string> => {
+  const rows: Record<string, string> = {}
+  for (const pin of new Set(ranges.map((range) => range.pin))) {
+    const pooled = ranges.filter((range) => range.pin === pin)
+    rows[`egress-address-pin resolved value:${pin}`] = pooled.map((range) => range.resolved).sort().join(' ')
+    rows[`egress-address-pin default:${pin}`] = pooled.map((range) => range.default).sort().join(' ')
+  }
+  return rows
+}
+
+/** The default row's value where a channel's named egress input has no default. */
+export const NO_DEFAULT_RANGE = '{no-default}'
+
+/** A decision store that states no validation mode. */
+export const MODE_NOT_STATED = '{not-stated}'
+
+/** A decision store with no schema. */
+export const NO_SCHEMA = '{no-schema}'
+
+/** An API Gateway authorizer's result lifetime, in seconds, when it states none. */
+export const DEFAULT_AUTHORIZER_TTL_SECONDS = '300'
+
+/** An authorizer's identity sources as the set of their whole values. */
+export const identitySourceSet = (identitySource: string): string =>
+  [...new Set(identitySource.split(',').map((source) => source.trim()).filter((source) => source !== ''))].sort().join(',')
+
+/** An authorizer's result lifetime as a number of seconds; undefined when it is not one. */
+export const ttlSeconds = (value: unknown): string | undefined => {
+  const text = typeof value === 'number' ? String(value) : value
+  return typeof text === 'string' && /^\d+$/.test(text) ? String(Number(text)) : undefined
+}
+
+/**
+ * A user pool ARN with the deploying region and account written as their tokens. Any other region or
+ * account stays as written, so a pool elsewhere differs.
+ */
+export const deployedPoolArn = (arn: string, region?: string, deployAccount?: string): string => {
+  const segments = arn.split(':')
+  if (segments[0] !== 'arn' || segments.length < 6) return arn
+  if (segments[3] === region) segments[3] = REGION_TOKEN
+  if (segments[4] === deployAccount) segments[4] = ACCOUNT_TOKEN
+  return segments.join(':')
+}
+
+/** A set of pool providers as one stable value. */
+export const providerSet = (providers: readonly string[]): string => JSON.stringify([...new Set(providers)].sort())

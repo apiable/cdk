@@ -144,3 +144,37 @@ export const trustedAccountsOf = (doc: unknown, resolve: (v: unknown) => string)
   }
   return accounts.size > 0 ? [...accounts].sort().join(',') : undefined
 }
+
+/** One `aws:SourceIp` operand list of a statement's condition, with the statement and operator it sits under. */
+export interface AddressPin {
+  readonly statement: number
+  readonly operator: string
+  readonly operands: readonly unknown[]
+}
+
+/**
+ * Separate the address ranges from a policy document: each `aws:SourceIp` operand list is replaced by
+ * `token`, so the grant comparison still holds the operator and key, and the ranges are returned to be
+ * compared by what each channel resolves them to.
+ */
+export const separateAddressPins = (doc: unknown, token: string): { document: unknown; pins: AddressPin[] } => {
+  const pins: AddressPin[] = []
+  const statements = asArray(asRecord(doc).Statement).map((entry, statement) => {
+    const record = asRecord(entry)
+    if (!isRecord(record.Condition)) return record
+    const condition = Object.fromEntries(
+      Object.entries(record.Condition).map(([operator, operands]) => [
+        operator,
+        Object.fromEntries(
+          Object.entries(asRecord(operands)).map(([key, value]) => {
+            if (key.toLowerCase() !== 'aws:sourceip') return [key, value]
+            pins.push({ statement, operator, operands: toList(value) })
+            return [key, token]
+          }),
+        ),
+      ]),
+    )
+    return { ...record, Condition: condition }
+  })
+  return { document: { ...asRecord(doc), Statement: statements }, pins }
+}

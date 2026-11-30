@@ -7,6 +7,7 @@
  * disagreeing channel(s).
  */
 import { ChannelModel, Divergence, GateResult, OAuthConfig } from './model'
+import { EXISTENCE_ONLY_KINDS, TERRAFORM_EXISTENCE_ONLY_KINDS, VALUE_COMPARED_KINDS } from './canonical'
 import {
   compareGrants,
   compareGraph,
@@ -54,6 +55,40 @@ const identityCollisionDivergences = (models: readonly ChannelModel[]): Divergen
     })),
   )
 
+const hasValueComparisonOrExemption = (kind: string, channel: ChannelModel['channel']): boolean =>
+  kind === 'output' ||
+  VALUE_COMPARED_KINDS.has(kind) ||
+  EXISTENCE_ONLY_KINDS.has(kind) ||
+  (channel === 'terraform' && TERRAFORM_EXISTENCE_ONLY_KINDS.has(kind))
+
+/**
+ * A resource the gate cannot compare by value is a divergence naming its kind and every channel that
+ * carries it, even when all channels look alike: values that were never compared are not agreement.
+ */
+const uncomparableDivergences = (models: readonly ChannelModel[]): Divergence[] => {
+  const channelsByKind = new Map<string, Set<ChannelModel['channel']>>()
+  for (const model of models) {
+    for (const { kind } of model.graph.nodes) {
+      if (hasValueComparisonOrExemption(kind, model.channel)) continue
+      channelsByKind.set(kind, (channelsByKind.get(kind) ?? new Set()).add(model.channel))
+    }
+  }
+  return [...channelsByKind.entries()].map(([kind, channels]) => ({
+    tier: 'uncomparable' as const,
+    detail: `uncomparable kind ${kind} in channel ${[...channels].join(', ')}: the gate has no value comparison for it`,
+    channels: [...channels],
+  }))
+}
+
+const defectDivergences = (models: readonly ChannelModel[]): Divergence[] =>
+  models.flatMap((model) =>
+    (model.defects ?? []).map((defect) => ({
+      tier: 'rule' as const,
+      detail: `${defect} in channel ${model.channel}`,
+      channels: [model.channel],
+    })),
+  )
+
 /** Every distribution channel the parity gate must compare; a set missing any of them is incomplete. */
 const REQUIRED_CHANNELS: readonly ChannelModel['channel'][] = ['cdk', 'cfn', 'terraform']
 
@@ -91,6 +126,8 @@ export const gate = (models: readonly ChannelModel[]): GateResult => {
 
   const divergences: Divergence[] = [
     ...identityCollisionDivergences(models),
+    ...uncomparableDivergences(models),
+    ...defectDivergences(models),
     ...compareGraph(models),
     ...compareValues(models),
     ...compareGrants(models),

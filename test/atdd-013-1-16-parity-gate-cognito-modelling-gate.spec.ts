@@ -40,7 +40,8 @@ interface CognitoShape {
 /**
  * A faithful cognito authorization stack as a CloudFormation template: a user pool carrying its declared
  * id, a pre-token function the pool customises tokens with, a hosted-UI domain, a resource-server
- * exposing named scopes, an OAuth client declaring flows, a REST API and the authorizer bound to the pool.
+ * exposing named scopes, an OAuth client declaring flows and the authorizer bound to the pool. The REST API
+ * the authorizer attaches to is an input, as in the released authorizer.
  */
 const cfnCognitoStack = (shape: CognitoShape = {}): unknown => {
   const scopes = shape.scopes ?? ['read', 'write']
@@ -81,14 +82,13 @@ const cfnCognitoStack = (shape: CognitoShape = {}): unknown => {
           GenerateSecret: true,
         },
       },
-      AuthzApi: { Type: 'AWS::ApiGateway::RestApi', Properties: { Name: 'authz-api' } },
       AuthzAuthorizer: {
         Type: 'AWS::ApiGateway::Authorizer',
         Properties: {
           Name: 'authz-authorizer',
           Type: 'COGNITO_USER_POOLS',
           IdentitySource: 'method.request.header.Authorization',
-          RestApiId: { Ref: 'AuthzApi' },
+          RestApiId: { Ref: 'RestApiId' },
           ProviderARNs: [{ 'Fn::GetAtt': ['AuthzPool', 'Arn'] }],
         },
       },
@@ -153,7 +153,6 @@ const tfCognitoStack = (shape: CognitoShape = {}): unknown => {
       type: 'aws_cognito_user_pool_client',
       values: { name: 'authz-client', allowed_oauth_flows: [...clientFlows], allowed_oauth_scopes: ['apiable/read'], generate_secret: true },
     },
-    { address: 'aws_api_gateway_rest_api.authz', type: 'aws_api_gateway_rest_api', values: { name: 'authz-api' } },
     {
       address: 'aws_api_gateway_authorizer.authz',
       type: 'aws_api_gateway_authorizer',
@@ -167,7 +166,7 @@ const tfCognitoStack = (shape: CognitoShape = {}): unknown => {
       : [{ address: 'aws_cognito_user_pool_domain.authz', type: 'aws_cognito_user_pool_domain', expressions: { user_pool_id: tfRef('aws_cognito_user_pool.authz') } }]),
     { address: 'aws_cognito_resource_server.authz', type: 'aws_cognito_resource_server', expressions: { user_pool_id: tfRef(poolAddress) } },
     { address: 'aws_cognito_user_pool_client.authz', type: 'aws_cognito_user_pool_client', expressions: { user_pool_id: tfRef(poolAddress) } },
-    { address: 'aws_api_gateway_authorizer.authz', type: 'aws_api_gateway_authorizer', expressions: { rest_api_id: tfRef('aws_api_gateway_rest_api.authz'), provider_arns: tfRef('aws_cognito_user_pool.authz') } },
+    { address: 'aws_api_gateway_authorizer.authz', type: 'aws_api_gateway_authorizer', expressions: { rest_api_id: { references: ['var.rest_api_id'] }, provider_arns: tfRef('aws_cognito_user_pool.authz') } },
   ]
   return { planned_values: { root_module: { resources: planned } }, configuration: { root_module: { resources: config, outputs: {} } } }
 }

@@ -9,10 +9,23 @@
  * cosmetics so it can only warn.
  */
 import {
-  ACCOUNT_TOKEN,
   Channel,
   ChannelModel,
   cognitoDiscovery,
+  DEFAULT_AUTHORIZER_TTL_SECONDS,
+  deployedPoolArn,
+  EGRESS_RANGE_TOKEN,
+  egressPinKey,
+  EgressRange,
+  egressRows,
+  identitySourceSet,
+  MODE_NOT_STATED,
+  NO_DEFAULT_RANGE,
+  NO_SCHEMA,
+  providerSet,
+  ReduceOptions,
+  ttlSeconds,
+  unreadable,
   discoveryValueRows,
   grantedAccountsValue,
   identityCollisionsOf,
@@ -22,13 +35,15 @@ import {
   OidcDiscovery,
   poolNameFromRef,
   PermissionGrant,
-  REGION_TOKEN,
   ResourceEdge,
   ResourceNode,
   SecretRef,
 } from './model'
 import {
   canonicaliseAuthorizerName,
+  CEDAR_SCHEMA_PARAMETER,
+  EGRESS_PIN_PARAMETER,
+  SCOPE_LIST_PARAMETER,
   canonicaliseHostedDomain,
   canonicaliseLogsBucketParam,
   canonicalCfnKind,
@@ -47,19 +62,14 @@ import {
   policyServices,
   VALUE_BEARING_KINDS,
 } from './canonical'
-import { grantsFromPolicyDocument, resolvedPrincipalsOf, trustedAccountsOf } from './iam'
+import { grantsFromPolicyDocument, resolvedPrincipalsOf, separateAddressPins, trustedAccountsOf } from './iam'
+import { canonicalCedarSchema, readCedarStatement } from './cedar'
+import { CollectionReader, expandSection, loopsAreDeclared, parametersReadBy, ParameterLookup, PSEUDO, readString } from './cfn-intrinsics'
 import { asArray, asRecord, asString, asStringArray, isRecord } from './narrow'
 
 interface CfnResource {
   readonly type: string
   readonly properties: Record<string, unknown>
-}
-
-const PSEUDO: Readonly<Record<string, string>> = {
-  'AWS::Region': REGION_TOKEN,
-  'AWS::Partition': 'aws',
-  'AWS::AccountId': ACCOUNT_TOKEN,
-  'AWS::URLSuffix': 'amazonaws.com',
 }
 
 const SECRET_KEY = /(secret|password|private_?key|signing_?key|token|api_?key)/i
@@ -86,6 +96,138 @@ const makeResolver =
     if (sub !== undefined) return sub.replace(/\$\{([^}]+)\}/g, (_m, key: string) => PSEUDO[key] ?? parameters[key] ?? `@ref:${key}`)
     return ''
   }
+
+/** What reading a template value needs: whose channel it is, and the template's own parameter declarations. */
+interface TemplateContext {
+  readonly channel: Channel
+  readonly declarations: Record<string, unknown>
+  /** A parameter's default, as the generic resolver reads it. */
+  readonly defaults: ParameterLookup
+}
+
+const hasNoDefault = (declarations: Record<string, unknown>, name: string): boolean =>
+  isRecord(declarations[name]) && asRecord(declarations[name]).Default === undefined
+
+/** The authorizer's identity sources, result lifetime and pool providers, each read whole or marked unreadable. */
+const authorizerRows = (
+  props: Record<string, unknown>,
+  context: TemplateContext,
+  providerNode: (provider: unknown) => string | undefined,
+  region: string | undefined,
+  deployAccount: string | undefined,
+): Record<string, string> => {
+  const rows: Record<string, string> = {}
+  const unread = unreadable(context.channel)
+  if (props.IdentitySource !== undefined) {
+    const source = readString(props.IdentitySource, context.defaults)
+    rows['authorizer-identity-source'] = source === undefined ? unread : identitySourceSet(source)
+  }
+  const ttl = props.AuthorizerResultTtlInSeconds
+  rows['authorizer-result-ttl'] =
+    ttl === undefined ? DEFAULT_AUTHORIZER_TTL_SECONDS : ttlSeconds(readString(ttl, context.defaults)) ?? unread
+  if (props.ProviderARNs !== undefined || props.Type === 'COGNITO_USER_POOLS') {
+    const providers = props.ProviderARNs ?? []
+    rows['authorizer-provider-arns'] = Array.isArray(providers)
+      ? providerSet(
+          providers.map((provider) => {
+            const node = providerNode(provider)
+            if (node !== undefined) return node
+            const arn = readString(provider, (name) => context.defaults(name) ?? `@ref:${name}`)
+            return arn === undefined ? unread : deployedPoolArn(arn, region, deployAccount)
+          }),
+        )
+      : unread
+  }
+  return rows
+}
+
+const storeValidationMode = (props: Record<string, unknown>, channel: Channel): string => {
+  const mode = asRecord(props.ValidationSettings).Mode
+  if (mode === undefined) return props.ValidationSettings === undefined || isRecord(props.ValidationSettings) ? MODE_NOT_STATED : unreadable(channel)
+  return asString(mode) ?? unreadable(channel)
+}
+
+/** A structured value with every intrinsic in it read; undefined when any cannot be. */
+const readStructure = (value: unknown, lookup: ParameterLookup): unknown => {
+  if (Array.isArray(value)) {
+    const items = value.map((item) => readStructure(item, lookup))
+    return items.includes(undefined) ? undefined : items
+  }
+  if (!isRecord(value)) return value
+  if ('Ref' in value || Object.keys(value).some((key) => key.startsWith('Fn::'))) return readString(value, lookup)
+  const entries = Object.entries(value).map(([key, child]) => [key, readStructure(child, lookup)] as const)
+  return entries.some(([, child]) => child === undefined) ? undefined : Object.fromEntries(entries)
+}
+
+/**
+ * A decision store's schema as one comparable value. With a launch schema, the published template must
+ * build its schema from the named input, which has no default; the schema it builds from the launch
+ * value is what compares. Without one, a published schema that reads any input is unreadable.
+ */
+const storeSchema = (
+  props: Record<string, unknown>,
+  context: TemplateContext,
+  launchSchema: string | undefined,
+): { value: string; defect?: string } => {
+  const published = context.channel === 'cfn'
+  const declared = props.Schema
+  const expression = isRecord(declared) && Object.keys(declared).join() === 'CedarJson' ? declared.CedarJson : undefined
+  const inputs = parametersReadBy(expression)
+  const bound = inputs.join() === CEDAR_SCHEMA_PARAMETER && hasNoDefault(context.declarations, CEDAR_SCHEMA_PARAMETER)
+  const defect =
+    published && launchSchema !== undefined && !bound
+      ? `the decision store schema is not taken from its named launch input ${CEDAR_SCHEMA_PARAMETER} with no default`
+      : undefined
+  const lookup: ParameterLookup = (name) => {
+    if (!published) return context.defaults(name)
+    if (launchSchema === undefined) return undefined
+    return name === CEDAR_SCHEMA_PARAMETER ? launchSchema : context.defaults(name)
+  }
+  if (declared === undefined) return { value: NO_SCHEMA, defect }
+  const toJson = asRecord(expression)['Fn::ToJsonString']
+  const schema = readStructure(toJson ?? expression, lookup)
+  return { value: canonicalCedarSchema(schema) ?? unreadable(context.channel), defect }
+}
+
+/** Reads the collection a loop runs over: a written-out list, or the list a launch supplies. */
+const loopCollectionReader =
+  (channel: Channel, declarations: Record<string, unknown>, launchScopes: readonly string[] | undefined): CollectionReader =>
+  (collection) => {
+    if (Array.isArray(collection)) {
+      return collection.every((entry) => typeof entry === 'string') ? { values: collection as string[], fromNamedInput: false } : undefined
+    }
+    const input = asString(asRecord(collection).Ref)
+    if (input === undefined || channel !== 'cfn' || launchScopes === undefined) return undefined
+    const declared = asString(asRecord(declarations[input]).Default)
+    if (input === SCOPE_LIST_PARAMETER && isRecord(declarations[input])) {
+      return { values: launchScopes, fromNamedInput: declared === undefined }
+    }
+    return declared === undefined ? undefined : { values: declared.split(',').map((entry) => entry.trim()), fromNamedInput: false }
+  }
+
+/** The range one pin operand list applies in this run and by default, and whether it comes from the named input. */
+const egressOperands = (
+  operands: readonly unknown[],
+  context: TemplateContext,
+  launchCidr: string | undefined,
+): { resolved: string; default: string; bound: boolean } => {
+  const published = context.channel === 'cfn'
+  const read = operands.map((operand) => {
+    const inputs = parametersReadBy(operand)
+    const wholeInput = inputs.length === 1 && readString(operand, () => '{input}') === '{input}'
+    const bound = wholeInput && inputs[0] === EGRESS_PIN_PARAMETER
+    const lookup: ParameterLookup = (name) =>
+      published && name === EGRESS_PIN_PARAMETER ? launchCidr ?? context.defaults(name) : context.defaults(name)
+    const missing = bound && context.defaults(EGRESS_PIN_PARAMETER) === undefined ? NO_DEFAULT_RANGE : unreadable(context.channel)
+    return { resolved: readString(operand, lookup) ?? missing, bound }
+  })
+  const resolved = read.map((entry) => entry.resolved).sort().join(',')
+  return {
+    resolved,
+    default: published ? context.defaults(EGRESS_PIN_PARAMETER) ?? NO_DEFAULT_RANGE : resolved,
+    bound: read.every((entry) => entry.bound),
+  }
+}
 
 /** Every resource logical id referenced (via Ref or Fn::GetAtt) anywhere inside a value tree. */
 const resourceRefsIn = (value: unknown, resourceIds: ReadonlySet<string>): { id: string; attr: string }[] => {
@@ -284,8 +426,6 @@ const collectValues = (
   if (kind === 'apigateway-authorizer') {
     const type = asString(props.Type)
     if (type !== undefined) values['authorizer-type'] = type
-    const identitySource = asString(props.IdentitySource)
-    if (identitySource !== undefined) values['authorizer-identity-source'] = identitySource.split('.').pop() ?? identitySource
     const apiKeySource = asString(props.ApiKeySource ?? props.AuthorizerApiKeySource)
     if (apiKeySource !== undefined) values['authorizer-api-key-source'] = apiKeySource
   }
@@ -368,15 +508,49 @@ const bucketPolicyGrants = (
 }
 
 /**
+ * The CDK channel's default pin ranges are the ones the package applies when none is given: read from
+ * `packageDefaultTemplate`, or from the channel's own template in a run that gives no range.
+ */
+const withPackageDefaults = (
+  ranges: readonly EgressRange[],
+  options: ReduceOptions,
+  region: string | undefined,
+  deployAccount: string | undefined,
+): EgressRange[] => {
+  if (options.packageDefaultTemplate === undefined) {
+    return options.launch?.egressCidr === undefined ? [...ranges] : ranges.map((range) => ({ ...range, default: unreadable('cdk') }))
+  }
+  const defaults = reduceCloudFormation(options.packageDefaultTemplate, 'cdk', region, deployAccount).values
+  return ranges.map((range) => ({ ...range, default: defaults[`egress-address-pin resolved value:${range.pin}`] ?? unreadable('cdk') }))
+}
+
+/**
  * Reduce a parsed CloudFormation template into a {@link ChannelModel} for `channel`. `deployAccount`
  * is the concrete account a non-published synth resolved `AWS::AccountId` into; supplied so the
  * incidental deploying account drops out of the bucket-policy by-value write-grant exactly as the
- * published channel's `AWS::AccountId` pseudo-parameter (a token, no digits) already does.
+ * published channel's `AWS::AccountId` pseudo-parameter (a token, no digits) already does. `options`
+ * carries the run's launch values; `Fn::ForEach` loops are expanded before anything is read.
  */
-export const reduceCloudFormation = (template: unknown, channel: Channel, region?: string, deployAccount?: string): ChannelModel => {
+export const reduceCloudFormation = (
+  template: unknown,
+  channel: Channel,
+  region?: string,
+  deployAccount?: string,
+  options: ReduceOptions = {},
+): ChannelModel => {
   const root = asRecord(template)
-  const resourcesRecord = asRecord(root.Resources)
-  const wellFormed = isRecord(template) && isRecord(root.Resources) && Object.keys(resourcesRecord).length > 0
+  const declarations = asRecord(root.Parameters)
+  const readCollection = loopCollectionReader(channel, declarations, options.launch?.scopes)
+  const expanded = expandSection(root.Resources, readCollection)
+  const expandedOutputs = expandSection(root.Outputs, readCollection)
+  const resourcesRecord = expanded.entries
+  const wellFormed =
+    isRecord(template) &&
+    isRecord(root.Resources) &&
+    Object.keys(resourcesRecord).length > 0 &&
+    loopsAreDeclared(root) &&
+    expanded.wellFormed &&
+    expandedOutputs.wellFormed
 
   const parameters: Record<string, string> = {}
   for (const [name, spec] of Object.entries(asRecord(root.Parameters))) {
@@ -388,6 +562,7 @@ export const reduceCloudFormation = (template: unknown, channel: Channel, region
   const userPoolIdParameter = asRecord(root.Parameters)[USER_POOL_ID_PARAMETER]
   if (isRecord(userPoolIdParameter) && userPoolIdParameter.Default === undefined) parameters[USER_POOL_ID_PARAMETER] = USER_POOL_ID_TOKEN
   const resolve = makeResolver(parameters)
+  const context: TemplateContext = { channel, declarations, defaults: (name) => parameters[name] }
 
   // A trust condition operand that is the declared external-ID parameter reduces to the shared token.
   // It is read from the raw `Ref`, so a literal that merely spells the ref keeps its identity, and only
@@ -419,6 +594,8 @@ export const reduceCloudFormation = (template: unknown, channel: Channel, region
     const kind = canonicalCfnKind(res.type)
     refToNode.set(id, nodeRef(kind, identityFor(kind, res.properties, resolve, region, id)))
   }
+  const defects: string[] = []
+  const statementByPolicyId = new Map<string, string>()
   // The pool disc a literal-bound resource-server anchored to, so its bound-to-pool edge can be emitted
   // to the same pool node a referenced binding resolves to (a literal binding carries no reference).
   const literalPoolDiscByResourceServer = new Map<string, string>()
@@ -474,6 +651,28 @@ export const reduceCloudFormation = (template: unknown, channel: Channel, region
       const bucketTarget = resourceRefsIn(res.properties.Bucket, resourceIds)[0]
       const bucketName = securedBucketName(bucketTarget !== undefined ? refToNode.get(bucketTarget.id) : undefined)
       refToNode.set(id, nodeRef('s3-bucket-policy', bucketName))
+    }
+    // A permission statement is keyed by the scope it permits within its store. One whose scope cannot
+    // be told keeps a channel-local identity and is a defect, so it is never matched or dropped.
+    if (kind === 'verifiedpermissions-policy') {
+      const statement = readString(asRecord(asRecord(res.properties.Definition).Static).Statement, (name) =>
+        channel === 'cfn' ? undefined : parameters[name],
+      )
+      const read = statement === undefined ? { canonical: unreadable(channel), scope: undefined } : readCedarStatement(statement)
+      const storeTarget = resourceRefsIn(res.properties.PolicyStoreId, resourceIds)[0]
+      const store =
+        storeTarget !== undefined
+          ? discriminatorOf(refToNode.get(storeTarget.id) ?? storeTarget.id)
+          : `literal:${resolve(res.properties.PolicyStoreId)}`
+      const scope = read.scope ?? `{no-scope}:${channel}:${id}`
+      refToNode.set(id, nodeRef('verifiedpermissions-policy', `${scope}:in:${store}`))
+      statementByPolicyId.set(id, read.canonical)
+      if (read.scope === undefined) defects.push(`the scope of permission statement ${id} cannot be told`)
+      if (channel === 'cfn' && options.launch?.scopes !== undefined && !expanded.fromNamedInput.has(id)) {
+        defects.push(
+          `permission statement ${refToNode.get(id)} is not made by a loop over the named launch input ${SCOPE_LIST_PARAMETER} with no default`,
+        )
+      }
     }
     // A delivery stream's channel-stable identity is the delivery role it assumes (its own name is a
     // tenant-scoped `amazon-apigateway-<name>`); anchor it to the role's declared id, the same parent-
@@ -543,6 +742,7 @@ export const reduceCloudFormation = (template: unknown, channel: Channel, region
   let cosmetics: Record<string, string> = {}
   const grants: PermissionGrant[] = []
   const secrets: SecretRef[] = []
+  const egress: EgressRange[] = []
   let oauth: OAuthConfig | undefined
   const oauthByClient: Record<string, OAuthConfig> = {}
 
@@ -569,6 +769,23 @@ export const reduceCloudFormation = (template: unknown, channel: Channel, region
     values = { ...values, ...namespaceByRef(collectValues(kind, res.properties, resolve, resourceServerIdentifierByRef), ref) }
     cosmetics = { ...cosmetics, ...collectCosmetics(kind, res.properties) }
     secrets.push(...collectSecrets(res.properties))
+
+    if (kind === 'apigateway-authorizer') {
+      const providerNode = (provider: unknown): string | undefined => {
+        const target = resourceRefsIn(provider, resourceIds)[0]
+        return target === undefined ? undefined : refToNode.get(target.id)
+      }
+      values = { ...values, ...namespaceByRef(authorizerRows(res.properties, context, providerNode, region, deployAccount), ref) }
+    }
+    if (kind === 'verifiedpermissions-policy-store') {
+      const schema = storeSchema(res.properties, context, options.launch?.schema)
+      values[`policy-store-validation-mode:${ref}`] = storeValidationMode(res.properties, channel)
+      values[`policy-store-schema:${ref}`] = schema.value
+      if (schema.defect !== undefined) defects.push(schema.defect)
+    }
+    if (kind === 'verifiedpermissions-policy') {
+      values[`policy-statement:${ref}`] = statementByPolicyId.get(id) ?? unreadable(channel)
+    }
 
     if (kind === 'iam-role') {
       // File each trust grant under the role's own node ref: the trust ref is otherwise the constant
@@ -608,11 +825,23 @@ export const reduceCloudFormation = (template: unknown, channel: Channel, region
       // File each inline-policy grant under the policy's own node ref: the grant ref is otherwise the
       // bare `grant:<services>`, so two roles' policies covering one service set pool into a shared
       // multiset and a cross-owner loosen/tighten swap nets out. The policy node ref embeds its owning role.
-      grants.push(
-        ...grantsFromPolicyDocument(res.properties.PolicyDocument, resolve, region, 'inline', canonicaliseResource).map(
-          (grant) => ({ ...grant, ref: `${grant.ref}:${ref}` }),
-        ),
+      // A standalone policy on a role this template does not declare compares its address pins by the
+      // range each channel resolves them to, and takes them from the named egress input.
+      const standalone = resourceRefsIn([res.properties.Roles, res.properties.RoleName], resourceIds).length === 0
+      const separated = standalone
+        ? separateAddressPins(res.properties.PolicyDocument, EGRESS_RANGE_TOKEN)
+        : { document: res.properties.PolicyDocument, pins: [] }
+      const policyGrants = grantsFromPolicyDocument(separated.document, resolve, region, 'inline', canonicaliseResource).map(
+        (grant) => ({ ...grant, ref: `${grant.ref}:${ref}` }),
       )
+      grants.push(...policyGrants)
+      for (const pin of separated.pins) {
+        const range = egressOperands(pin.operands, context, options.launch?.egressCidr)
+        egress.push({ pin: egressPinKey(policyGrants[pin.statement], pin.operator), resolved: range.resolved, default: range.default })
+        if (channel === 'cfn' && !range.bound) {
+          defects.push(`the address range of ${policyGrants[pin.statement].ref} is not taken from the named egress input ${EGRESS_PIN_PARAMETER}`)
+        }
+      }
       for (const target of resourceRefsIn(res.properties.Roles, resourceIds)) {
         edges.push({ from: ref, to: refToNode.get(target.id) ?? target.id, relation: 'attached-to-role' })
       }
@@ -679,7 +908,10 @@ export const reduceCloudFormation = (template: unknown, channel: Channel, region
     }
   }
 
-  for (const [name, spec] of Object.entries(asRecord(root.Outputs))) {
+  // Pooled per pin, not keyed per resource, so two policies never overwrite each other's range.
+  Object.assign(values, egressRows(channel === 'cdk' ? withPackageDefaults(egress, options, region, deployAccount) : egress))
+
+  for (const [name, spec] of Object.entries(expandedOutputs.entries)) {
     const targets = resourceRefsIn(asRecord(spec).Value, resourceIds)
     if (targets.length === 0) continue
     const target = targets[0]
@@ -702,5 +934,6 @@ export const reduceCloudFormation = (template: unknown, channel: Channel, region
     ...(Object.keys(oauthByClient).length > 0 ? { oauthByClient } : {}),
     cosmetics,
     ...(identityCollisions.length > 0 ? { identityCollisions } : {}),
+    ...(defects.length > 0 ? { defects } : {}),
   }
 }

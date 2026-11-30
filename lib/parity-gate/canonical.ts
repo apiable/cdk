@@ -21,6 +21,8 @@ const CFN_KIND: Readonly<Record<string, string>> = {
   'AWS::KinesisFirehose::DeliveryStream': 'firehose-delivery-stream',
   'AWS::Logs::LogGroup': 'logs-log-group',
   'AWS::Logs::LogStream': 'logs-log-stream',
+  'AWS::VerifiedPermissions::PolicyStore': 'verifiedpermissions-policy-store',
+  'AWS::VerifiedPermissions::Policy': 'verifiedpermissions-policy',
 }
 
 const TF_KIND: Readonly<Record<string, string>> = {
@@ -42,6 +44,8 @@ const TF_KIND: Readonly<Record<string, string>> = {
   aws_cloudwatch_log_stream: 'logs-log-stream',
   aws_organizations_policy: 'organizations-scp',
   aws_organizations_policy_attachment: 'organizations-policy-attachment',
+  aws_verifiedpermissions_policy_store: 'verifiedpermissions-policy-store',
+  aws_verifiedpermissions_policy: 'verifiedpermissions-policy',
 }
 
 /** Canonical kind for a CloudFormation resource type; an unmapped type keeps its raw name so an unexpected resource still surfaces in the graph rather than vanishing. */
@@ -73,11 +77,18 @@ export const discriminatorOf = (ref: string): string => {
 export const canonicalOutputAttr = (kind: string, attr: string): string => {
   if (kind === 's3-bucket' && (attr === 'ref' || attr === 'bucket')) return 'name'
   if (ID_REF_KINDS.has(kind) && (attr === 'ref' || attr === 'id')) return 'id'
+  if (kind === 'apigateway-authorizer' && attr === 'authorizerid') return 'id'
+  if (kind === 'verifiedpermissions-policy-store' && (attr === 'policystoreid' || attr === 'policy_store_id')) return 'id'
   return attr
 }
 
 /** The kinds whose CloudFormation `Ref` resolves to the same id the Terraform `.id` attribute carries, so an output exporting either reconciles. */
-const ID_REF_KINDS: ReadonlySet<string> = new Set(['cognito-user-pool', 'cognito-user-pool-client', 'apigateway-authorizer'])
+const ID_REF_KINDS: ReadonlySet<string> = new Set([
+  'cognito-user-pool',
+  'cognito-user-pool-client',
+  'apigateway-authorizer',
+  'verifiedpermissions-policy-store',
+])
 
 /** The IAM service prefixes in an action set, sorted and de-duplicated — a channel-stable discriminator for an inline policy whose generated name differs per channel. */
 export const policyServices = (actions: readonly string[]): string => {
@@ -99,6 +110,7 @@ export const DECLARED_ID_KINDS: ReadonlySet<string> = new Set([
   's3-bucket',
   'cognito-user-pool',
   'lambda-function',
+  'verifiedpermissions-policy-store',
 ])
 
 /**
@@ -115,6 +127,7 @@ export const ENFORCED_DECLARED_ID_KINDS: ReadonlySet<string> = new Set([
   's3-bucket',
   'cognito-user-pool',
   'lambda-function',
+  'verifiedpermissions-policy-store',
 ])
 
 /**
@@ -143,7 +156,38 @@ export const VALUE_BEARING_KINDS: ReadonlySet<string> = new Set<string>([
   's3-bucket-policy',
   'firehose-delivery-stream',
   'organizations-scp',
+  'verifiedpermissions-policy',
 ])
+
+/**
+ * The kinds the gate compares by value: by a value row, by their grants, or (the hosted-UI domain)
+ * through the pool's discovery rows. A resource of any other kind is a divergence unless its kind is
+ * on the existence-only list.
+ */
+export const VALUE_COMPARED_KINDS: ReadonlySet<string> = new Set([
+  'iam-role',
+  'iam-inline-policy',
+  'lambda-permission',
+  'cognito-user-pool',
+  'cognito-user-pool-client',
+  'cognito-resource-server',
+  'cognito-user-pool-domain',
+  'apigateway-authorizer',
+  's3-bucket-policy',
+  'firehose-delivery-stream',
+  'organizations-scp',
+  'verifiedpermissions-policy-store',
+  'verifiedpermissions-policy',
+])
+
+/**
+ * The kinds compared for existence only: the same node must be in every channel, and nothing inside it
+ * is compared by value. A fixed list, extended only by naming the addition here.
+ */
+export const EXISTENCE_ONLY_KINDS: ReadonlySet<string> = new Set(['lambda-function', 's3-bucket', 'logs-log-group', 'logs-log-stream'])
+
+/** The kinds compared for existence only in the Terraform channel, which alone declares them. */
+export const TERRAFORM_EXISTENCE_ONLY_KINDS: ReadonlySet<string> = new Set(['organizations-policy-attachment'])
 
 /**
  * Logical id of the deploy-time parameter the published CloudFormation template scopes a firehose
@@ -331,3 +375,15 @@ export const MISSING_DECLARED_ID = '∅:no-declared-logical-id'
  * than being inferred from the name.
  */
 export const missingDeclaredId = (localId: string): string => `${MISSING_DECLARED_ID}:${localId}`
+
+/** The launch input the published template takes the Cedar schema through, and the Terraform module's variable. */
+export const CEDAR_SCHEMA_PARAMETER = 'CedarSchema'
+export const CEDAR_SCHEMA_VAR_KEY = 'cedar_schema'
+
+/** The launch input the published template loops its scopes over, and the Terraform module's variable. */
+export const SCOPE_LIST_PARAMETER = 'ScopeList'
+export const SCOPE_LIST_VAR_KEY = 'scope_list'
+
+/** The launch input carrying the egress pin's address range, spelled as in the gateway-role construct and module. */
+export const EGRESS_PIN_PARAMETER = 'ApiableEgressCidr'
+export const EGRESS_PIN_VAR_KEY = 'egress_cidr'
