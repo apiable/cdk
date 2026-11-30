@@ -55,7 +55,9 @@ const conditionOf = (condition: unknown, resolveOperand: (operand: unknown) => s
   if (!isRecord(condition)) return undefined
   const operators = Object.keys(condition).sort()
   const canonical = operators.map((operator) => {
-    const operands = asRecord(condition[operator])
+    const operands = condition[operator]
+    // An operator written as an intrinsic has no operand map; it compares as it is written.
+    if (!isRecord(operands)) return [operator, JSON.stringify(operands)] as const
     const keys = Object.keys(operands).sort()
     const pairs = keys.map((key) => [key, [...toList(operands[key])].map(resolveOperand).sort()] as const)
     return [operator, pairs] as const

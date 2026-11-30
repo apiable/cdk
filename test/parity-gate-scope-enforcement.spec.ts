@@ -801,3 +801,140 @@ describe('013-1-43 parity check — scope-enforcement kinds', () => {
     expectFailure(check(noPackageDefault), 'cdk', defaulted)
   })
 })
+
+// ── Reading boundaries: what must read the same, and what must never read as something else ───────
+
+describe('parity check — scope-enforcement reading boundaries', () => {
+  const cfnOnly = (change: (t: Template) => void): GateResult => {
+    const run = channels()
+    change(run.cfn)
+    return check(run)
+  }
+  const cfnLoop = (change: (t: Template) => void): GateResult => {
+    const run = launched()
+    change(run.cfn)
+    return check(run)
+  }
+
+  it('a statement written with comments, other spacing and no trailing semicolon reconciles', () => {
+    const spaced = `// read access\n${statement(READ).replace(/;$/, '').replace('principal, ', 'principal,\n    ')}`
+    expect(cfnOnly((t) => put(t.Resources, READ_STATEMENT, spaced)).divergences).toEqual([])
+  })
+
+  it.each([
+    ['a second policy appended to the statement', `${statement(READ)} permit(principal, action, resource);`],
+    ['a forbid in place of the permit', statement(READ).replace('permit', 'forbid')],
+    ['a string that is never closed', `${statement(READ)} "`],
+    ['an intrinsic that cannot be read', { 'Fn::GetAtt': ['Store', 'Arn'] }],
+    ['a statement taking part of its text from an input', { 'Fn::Sub': `${statement(READ)}\${Extra}` }],
+  ])('%s never reads as the statement for a scope', (_name, text) => {
+    expectFailure(cfnOnly((t) => put(t.Resources, READ_STATEMENT, text)), 'cfn', 'cannot be told')
+  })
+
+  it('a store named only inside a condition does not anchor the statement to that store', () => {
+    const either = { 'Fn::If': ['Primary', { Ref: 'Store' }, 'PSother'] }
+    const result = cfnOnly((t) => put(t.Resources, 'ReadPolicy.Properties.PolicyStoreId', either))
+    expectFailure(result, 'cfn', 'in:literal:')
+  })
+
+  it.each([
+    ['written as an intrinsic', { 'Fn::If': ['Strict', { Mode: 'STRICT' }, { Mode: 'OFF' }] }],
+    ['naming an unknown key only', { Modes: 'STRICT' }],
+  ])('validation settings %s are unreadable', (_name, settings) => {
+    const result = cfnOnly((t) => put(t.Resources, 'Store.Properties.ValidationSettings', settings))
+    expectFailure(result, 'cfn', '{unreadable:cfn}')
+  })
+
+  it('a provider built around a pool resource does not read as that pool alone', () => {
+    const run = channels()
+    for (const t of [run.cdk, run.cfn]) {
+      addResource(t, 'Pool', 'AWS::Cognito::UserPool', { UserPoolTags: { 'apiable:logical-id': 'pool' } })
+      put(t.Resources, 'Authorizer.Properties.ProviderARNs', [{ 'Fn::GetAtt': ['Pool', 'Arn'] }])
+    }
+    const model = (t: Template): ChannelModel => reduceCloudFormation(t, 'cfn', REGION)
+    const row = 'authorizer-provider-arns:apigateway-authorizer:apiable-scope-enforcement'
+    expect(model(run.cfn).values[row]).toBe('["cognito-user-pool:pool"]')
+    put(run.cfn.Resources, PROVIDERS, [{ 'Fn::If': ['Same', { 'Fn::GetAtt': ['Pool', 'Arn'] }, OTHER_POOL] }])
+    expect(model(run.cfn).values[row]).toBe('["{unreadable:cfn}"]')
+  })
+
+  it('a planned provider list with an entry the plan does not know is unreadable', () => {
+    const run = fixedPool()
+    planned(run.terraform, AUTHORIZER).provider_arns = [FIXED_POOL, null]
+    expectFailure(check(run), 'terraform', '{unreadable:terraform}')
+  })
+
+  it('a condition operator written as an intrinsic keeps its content', () => {
+    const run = channels()
+    for (const [i, t] of [run.cdk, run.cfn].entries()) {
+      templateGrant(t)[0].Condition = { 'Fn::If': ['Pinned', i, i] } as unknown as GrantStatement['Condition']
+    }
+    const [cdk, cfn] = models(run).map((m) => m.grants.map((g) => g.condition))
+    expect(cdk).not.toEqual(cfn)
+  })
+
+  it.each([
+    ['a hand-written resource takes a generated logical id', (t: Template) => addResource(t, 'Policyordersread', 'AWS::SQS::Queue')],
+    ['a generated logical id is not alphanumeric', (t: Template) => put(loop(t), '2', { 'Policy${Scope}': {} })],
+    ['a loop sits inside a resource property', (t: Template) => put(t.Resources, 'Store.Properties.Extra', { 'Fn::ForEach::X': [] })],
+    ['a loop collection is another intrinsic', (t: Template) => put(loop(t), '1', { 'Fn::Split': [',', 'a,b'] })],
+    [
+      'Fn::ToJsonString is used without the language extension',
+      (t: Template) => {
+        delete t.Transform
+        delete t.Resources['Fn::ForEach::Scopes']
+        put(t.Resources, CFN_SCHEMA, { 'Fn::ToJsonString': schema })
+      },
+    ],
+  ])('the published template is not well-formed when %s', (_name, change) => {
+    expect(cfnLoop(change).divergences).toEqual([expect.objectContaining({ tier: 'wellformed', channels: ['cfn'] })])
+  })
+
+  it('a loop nested in a loop expands every combination', () => {
+    const run = launched()
+    const [identifier, collection, body] = loop(run.cfn)
+    run.cfn.Resources['Fn::ForEach::Scopes'] = ['Group', ['orders'], { 'Fn::ForEach::Inner': [identifier, collection, body] }]
+    expect(check(run).divergences).toEqual([])
+  })
+
+  it('two schemas on one store are a duplicate identity', () => {
+    const run = channels()
+    addPlanned(run.terraform, 'second', 'aws_verifiedpermissions_schema', { definition: [{ value: SCHEMA_TEXT }] })
+    run.terraform.configuration.root_module.resources.push({
+      address: 'aws_verifiedpermissions_schema.second',
+      type: 'aws_verifiedpermissions_schema',
+      expressions: { policy_store_id: { references: [`${STORE}.id`, STORE] } },
+    })
+    expectFailure(check(run), 'terraform', 'more than one schema')
+  })
+
+  it('a schema that belongs to no store of the plan is not silently dropped', () => {
+    const run = channels()
+    addPlanned(run.terraform, 'loose', 'aws_verifiedpermissions_schema', { definition: [{ value: SCHEMA_TEXT }] })
+    expectFailure(check(run), 'terraform', 'uncomparable kind aws_verifiedpermissions_schema')
+  })
+
+  it('a resource in a child module is not silently dropped', () => {
+    const run = channels()
+    const root = run.terraform.planned_values.root_module as { child_modules?: unknown }
+    root.child_modules = [{ resources: [{ address: 'module.x.aws_iam_role.r', type: 'aws_iam_role', values: {} }] }]
+    expectFailure(check(run), 'terraform', 'child-module:module.x.aws_iam_role.r')
+  })
+
+  it('a package default that does not carry the pin never reads as the same default', () => {
+    const run = rangeLaunched()
+    const unpinned = template()
+    delete templateGrant(unpinned)[0].Condition
+    run.packageDefaultTemplate = unpinned
+    expectFailure(check(run), 'cdk', 'egress-address-pin default')
+  })
+
+  it('the store id output reconciles between GetAtt and the Terraform id attribute', () => {
+    const run = channels()
+    for (const t of [run.cdk, run.cfn]) {
+      Object.assign(t, { Outputs: { PolicyStoreId: { Value: { 'Fn::GetAtt': ['Store', 'PolicyStoreId'] } } } })
+    }
+    put(run.terraform.configuration.root_module.outputs, 'policy_store_id', { expression: { references: [`${STORE}.id`, STORE] } })
+    expect(check(run).divergences).toEqual([])
+  })
+})
