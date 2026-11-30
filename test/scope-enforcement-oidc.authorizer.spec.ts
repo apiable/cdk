@@ -1,5 +1,8 @@
 /** The scope-enforcement authorizer's own decisions, with the issuer and the decision service stood in. */
+import { readdirSync, readFileSync, statSync } from 'fs'
+import * as path from 'path'
 import {
+  Algorithm,
   Authorizer,
   DISCOVERY,
   ISSUER,
@@ -9,8 +12,11 @@ import {
   hmacWithPublicKey,
   issuerDocuments,
   keyPair,
+  keyPairFor,
   now,
+  publishedKeys,
   rs256,
+  signed,
   startAuthorizer,
   unsigned,
 } from './support/scope-enforcement-authorizer'
@@ -138,6 +144,16 @@ describe('the client', () => {
   })
 })
 
+describe("the issuer's signature algorithms", () => {
+  const algorithms: Algorithm[] = ['RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS512', 'ES256', 'ES384', 'ES512', 'EdDSA']
+
+  it.each(algorithms)('verifies a token signed with %s', async (alg) => {
+    const issuerKeys = keyPairFor(alg, 'key-1')
+    const authorizer = startAuthorizer(issuerKeys)
+    expect(effect(await authorizer.call(signed(alg, issuerKeys, claims({ scope: 'orders:read' }))))).toBe('Allow')
+  })
+})
+
 describe('a token that fails verification', () => {
   const forger = keyPair('key-1')
   const everyScope = claims({ scope: 'orders:read orders:write invoices:read' })
@@ -152,17 +168,38 @@ describe('a token that fails verification', () => {
     ['a token of another issuer', rs256(keys, { ...everyScope, iss: 'https://other.example.com' }), 'wrong_issuer'],
     ['an edited payload', edited, 'bad_signature'],
     ["a forger's own key, carried in the header", rs256(forger, everyScope, { jwk: forger.publicKey.export({ format: 'jwk' }), jku: 'https://forger.example.com/keys' }), 'bad_signature'],
-    ['an unsigned token', unsigned(everyScope, 'key-1'), 'malformed'],
+    ['an unsigned token', unsigned(everyScope, 'key-1'), 'unsupported_algorithm'],
     ['a token declaring no algorithm', `${unsigned(everyScope, 'key-1')}${signature}`, 'unsupported_algorithm'],
     ["an HMAC token over the issuer's public key", hmacWithPublicKey(keys, everyScope), 'unsupported_algorithm'],
     ['an unknown key', rs256(keyPair('key-2'), everyScope), 'unknown_key'],
     ['something that is not a token', 'not-a-token', 'malformed'],
+    ['a token whose header is not readable', `!!.${edited.split('.')[1]}.${signature}`, 'malformed'],
+    ['a token whose expiry is not a number', rs256(keys, { ...everyScope, exp: 'never' }), 'expired'],
+    ['a token whose issue time is not a number', rs256(keys, { ...everyScope, iat: 'then' }), 'invalid_claim'],
+    ['a token demanding an unknown header extension', rs256(keys, everyScope, { crit: ['x'], x: 1 }), 'unsupported_algorithm'],
   ])('answers 401 to %s, logs only its class, and asks for no decision', async (_name, token, failure) => {
     const authorizer = startAuthorizer(keys)
     await expect(authorizer.call(token)).rejects.toThrow(unauthenticated)
     expect(authorizer.lines()).toEqual([{ class: failure }])
     expect(authorizer.decisions).toHaveLength(0)
     expect(authorizer.fetched.every((url) => url === DISCOVERY || url === JWKS_URI)).toBe(true)
+  })
+
+  // contract: S13
+  it('answers 401 to a token naming no key when the issuer publishes several', async () => {
+    const authorizer = startAuthorizer(keys)
+    authorizer.served[JWKS_URI] = publishedKeys(keys, keyPair('key-2'))
+    await expect(authorizer.call(rs256(forger, everyScope, { kid: undefined }))).rejects.toThrow(unauthenticated)
+    expect(authorizer.lines()).toEqual([{ class: 'unknown_key' }])
+    expect(authorizer.decisions).toHaveLength(0)
+  })
+
+  it('does not read the keys again for each token naming an unknown key', async () => {
+    const authorizer = startAuthorizer(keys)
+    for (const kid of ['key-2', 'key-3', 'key-4']) {
+      await expect(authorizer.call(rs256(keyPair(kid), everyScope))).rejects.toThrow(unauthenticated)
+    }
+    expect(authorizer.fetched.filter((url) => url === JWKS_URI)).toHaveLength(1)
   })
 
   it('answers 401 to a call with no token without reaching the issuer', async () => {
@@ -291,10 +328,22 @@ describe('the issuer and the request at their edges', () => {
     expect(effect(await authorizer.call(reader()))).toBe('Allow')
   })
 
-  it('answers our error, not 401, when the issuer publishes keys that are not keys', async () => {
+  it.each([
+    ['a key set that is not keys', '{"keys": "none"}'],
+    ['something that is not a document', '<html></html>'],
+  ])('answers our error, not 401, when the issuer publishes %s', async (_name, body) => {
     const authorizer = startAuthorizer(keys)
-    authorizer.served[JWKS_URI] = { body: '{"keys": "none"}' }
+    authorizer.served[JWKS_URI] = { body }
     await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.lines()).toContainEqual(expect.objectContaining({ fault: 'ours', dependency: 'issuer_keys' }))
+  })
+
+  // contract: S7
+  it.each(['https://', 'https://[keys'])('refuses as our error a keys address that is no address: %s', async (jwks_uri) => {
+    const authorizer = startAuthorizer(keys)
+    authorizer.served[DISCOVERY] = { body: JSON.stringify({ issuer: ISSUER, jwks_uri }) }
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.lines()).toContainEqual(expect.objectContaining({ class: 'discovery_failed', reason: 'no_jwks_uri' }))
   })
 
   it('names the root route as the root only', async () => {
@@ -311,5 +360,22 @@ describe('the issuer and the request at their edges', () => {
       expect(effect(await authorizer.call(reader({ client_id })))).toBe('Deny')
     }
     expect(authorizer.decisions).toHaveLength(0)
+  })
+})
+
+describe("the two channels' copies of the authorizer", () => {
+  const filesOf = (root: string): Record<string, string> =>
+    Object.fromEntries(
+      (readdirSync(root, { recursive: true }) as string[])
+        .sort()
+        .map((name) => [name, path.join(root, name)] as const)
+        .filter(([, file]) => statSync(file).isFile())
+        .map(([name, file]) => [name, readFileSync(file).toString('base64')]),
+    )
+
+  it('are identical, so a launch channel cannot run other code than the one tested here', () => {
+    const construct = filesOf(path.join(__dirname, '../lib/assets/lambdas/scope-enforcement-oidc'))
+    expect(Object.keys(construct)).toContain('node_modules/jose/dist/webapi/jwt/verify.js')
+    expect(filesOf(path.join(__dirname, '../terraform/apiable-scope-enforcement-oidc/lambda'))).toEqual(construct)
   })
 })

@@ -127,7 +127,7 @@ resource "aws_iam_role_policy" "logs" {
   })
 }
 
-# The whole lambda/ tree (handler and vendored aws-jwt-verify): the runtime carries only the AWS SDK.
+# The whole lambda/ tree (handler and vendored jose): the runtime carries only the AWS SDK.
 data "archive_file" "authorizer" {
   type        = "zip"
   source_dir  = "${path.module}/lambda"

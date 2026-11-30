@@ -1,9 +1,9 @@
 /**
- * Runs the scope-enforcement authorizer as a module: the real handler and the real token library, an issuer whose
- * discovery document and keys are served by a stubbed `fetch`, and a stand-in for Verified Permissions that puts
+ * Runs the scope-enforcement authorizer as a module: the real handler and the token library vendored beside it, an issuer
+ * whose discovery document and keys are served by a stubbed `fetch`, and a stand-in for Verified Permissions that puts
  * each request to the real Cedar engine with the schema and rules of the synthesized stack.
  */
-import { createHmac, generateKeyPairSync, KeyObject, sign } from 'crypto'
+import { constants, createHmac, generateKeyPairSync, KeyObject, sign } from 'crypto'
 import * as path from 'path'
 import * as cdk from 'aws-cdk-lib'
 import { Template } from 'aws-cdk-lib/assertions'
@@ -11,8 +11,6 @@ import { ScopeEnforcementOidc, MappingEntry } from '@apiable/cdk-scope-enforceme
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const cedar = require('@cedar-policy/cedar-wasm/nodejs')
-
-const LIBRARY = path.join(__dirname, '../../lib/assets/lambdas/scope-enforcement-oidc/node_modules/aws-jwt-verify/dist/cjs/index.js')
 
 export const ISSUER = 'https://issuer.example.com/realms/demo'
 export const JWKS_URI = `${ISSUER}/protocol/keys`
@@ -63,6 +61,16 @@ export interface Keys {
 
 export const keyPair = (kid: string): Keys => ({ ...generateKeyPairSync('rsa', { modulusLength: 2048 }), kid })
 
+export type Algorithm = 'RS256' | 'RS384' | 'RS512' | 'PS256' | 'PS384' | 'PS512' | 'ES256' | 'ES384' | 'ES512' | 'EdDSA'
+
+/** A key pair of the kind the algorithm signs with. */
+export const keyPairFor = (alg: Algorithm, kid: string): Keys => {
+  if (alg === 'EdDSA') return { ...generateKeyPairSync('ed25519'), kid }
+  if (!alg.startsWith('ES')) return keyPair(kid)
+  const namedCurve = { ES256: 'prime256v1', ES384: 'secp384r1', ES512: 'secp521r1' }[alg as 'ES256']
+  return { ...generateKeyPairSync('ec', { namedCurve }), kid }
+}
+
 const encode = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url')
 
 export const now = (): number => Math.floor(Date.now() / 1000)
@@ -75,10 +83,16 @@ export const claims = (extra: Record<string, unknown> = {}): Record<string, unkn
   ...extra,
 })
 
-export const rs256 = (keys: Keys, payload: Record<string, unknown>, header: Record<string, unknown> = {}): string => {
-  const input = `${encode({ alg: 'RS256', typ: 'JWT', kid: keys.kid, ...header })}.${encode(payload)}`
-  return `${input}.${sign('RSA-SHA256', Buffer.from(input), keys.privateKey).toString('base64url')}`
+export const signed = (alg: Algorithm, keys: Keys, payload: Record<string, unknown>, header: Record<string, unknown> = {}): string => {
+  const input = `${encode({ alg, typ: 'JWT', kid: keys.kid, ...header })}.${encode(payload)}`
+  const digest = alg === 'EdDSA' ? null : `sha${alg.slice(2)}`
+  const padding = alg.startsWith('PS') ? { padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: constants.RSA_PSS_SALTLEN_DIGEST } : {}
+  const signature = sign(digest, Buffer.from(input), { key: keys.privateKey, dsaEncoding: 'ieee-p1363', ...padding })
+  return `${input}.${signature.toString('base64url')}`
 }
+
+export const rs256 = (keys: Keys, payload: Record<string, unknown>, header: Record<string, unknown> = {}): string =>
+  signed('RS256', keys, payload, header)
 
 export const unsigned = (payload: Record<string, unknown>, kid: string): string =>
   `${encode({ alg: 'none', kid })}.${encode(payload)}.`
@@ -109,9 +123,11 @@ export interface Authorizer {
   call(token: string | undefined, method?: string, resourcePath?: string, requestPath?: string): Promise<any>
 }
 
+export const publishedKeys = (...keys: Keys[]): Served => ({ body: JSON.stringify({ keys: keys.map(jwk) }) })
+
 export const issuerDocuments = (keys: Keys, issuer: string = ISSUER): Record<string, Served> => ({
   [DISCOVERY]: { body: JSON.stringify({ issuer, jwks_uri: JWKS_URI }) },
-  [JWKS_URI]: { body: JSON.stringify({ keys: [jwk(keys)] }) },
+  [JWKS_URI]: publishedKeys(keys),
 })
 
 /** A freshly started authorizer, as one new container runs it. */
@@ -140,7 +156,6 @@ export const startAuthorizer = (keys: Keys, env: Record<string, string> = {}): A
 
   let handler: (event: unknown) => Promise<any> = async () => undefined
   jest.isolateModules(() => {
-    jest.doMock('aws-jwt-verify', () => jest.requireActual(LIBRARY))
     jest.doMock(
       '@aws-sdk/client-verifiedpermissions',
       () => ({

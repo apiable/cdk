@@ -64,11 +64,15 @@ it is attached to this authorizer and the API is deployed to its stage, so run t
 ## What a caller gets
 
 - `401` for no token, or a token that fails verification (signature, issuer, expiry, not yet valid, unknown key,
-  unsupported algorithm). Algorithms: RS256, RS384, RS512, ES256, ES384, ES512, EdDSA. There is no audience check.
+  unsupported algorithm). Algorithms: RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512, EdDSA. There is
+  no audience check.
 - `403` for a verified token without the needed scope, without the principal claim, or on a method and route the
   mapping does not name.
 - `500` when the issuer or Verified Permissions cannot be reached. Never `401`, never allowed.
 - The usage plan key is the token's `apiable_api_key` claim.
+
+The issuer's keys are kept for ten minutes, and fetched again sooner (at most once in 30 seconds) when a token names a
+key that is not among them. A call that needs a fetch which fails is answered `500`.
 
 Scopes are read from `scope`, or from `scp` when there is no `scope`: a space-separated string or an array of strings.
 
