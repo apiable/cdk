@@ -11,4 +11,4 @@ export {
 } from './scope-enforcement-oidc'
 export type { ScopeEnforcementOidcProps } from './scope-enforcement-oidc'
 export * from './mapping'
-export { CONSTRUCT_NAME, DEFAULT_LAUNCHSTACK_BUCKET, launchStackTemplateKey, launchStackCodeKey } from './launch-stack-url'
+export { CONSTRUCT_NAME, DEFAULT_LAUNCHSTACK_BUCKET, launchStackCodeKey } from './launch-stack-url'

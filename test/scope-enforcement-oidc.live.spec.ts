@@ -29,8 +29,9 @@
  */
 import { createHmac, generateKeyPairSync, sign } from 'crypto'
 import * as fs from 'fs'
+import { launchValues } from '@apiable/cdk-scope-enforcement-oidc'
 
-export const MAPPING = [
+const MAPPING = [
   { method: 'GET', path: '/orders/{proxy+}', scope: 'orders:read' },
   { method: 'HEAD', path: '/orders/{proxy+}', scope: 'orders:read' },
   { method: 'POST', path: '/orders/{proxy+}', scope: 'orders:write' },
@@ -114,7 +115,7 @@ describe('scope enforcement for an OIDC issuer: live, through the deployed gatew
   it('S2, S3, S4, S15, S19, S25: by hand, as the header of this spec says', () => {
     // contract: S2, S3, S4, S15, S19, S25
     // eslint-disable-next-line no-console
-    console.log('manual hand-off: follow "By hand" in the header of this spec')
+    console.log(`manual hand-off: follow "By hand" in the header of this spec; launch values for the mapping:`, launchValues({ mapping: MAPPING, issuerUrl: 'https://issuer.example.com' }))
   })
 
   // contract: S12
