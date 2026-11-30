@@ -644,14 +644,18 @@ export const reduceTerraformShowJson = (
   // A `for_each` or `count` instance is planned under an indexed address and configured under the bare one.
   const configurationOf = (address: string): Record<string, unknown> => expressionsByAddress.get(address.replace(/\[.*\]$/, '')) ?? {}
   const expressionsOf = (address: string): Record<string, unknown> => asRecord(configurationOf(address).expressions)
-  const declaredAddresses = new Set(declared.map((r) => r.address))
-  // The store a policy or schema belongs to: the one it references, unless the plan knows its store id
-  // and that is not the referenced store's own.
+  // The store a policy or schema belongs to: the one its expression is a plain reference to, naming the
+  // store or its id and nothing else, unless the plan knows a store id that is not that store's own.
   const storeOf = (res: TfResource): string | undefined => {
-    const address = referencesOf(expressionsOf(res.address).policy_store_id, declaredAddresses)[0]?.address
+    const references = referencesIn(expressionsOf(res.address).policy_store_id)
+    const store = declared.find(
+      (candidate) =>
+        candidate.type === 'aws_verifiedpermissions_policy_store' &&
+        references.length > 0 &&
+        references.every((reference) => reference === candidate.address || reference === `${candidate.address}.id`),
+    )
     const known = asString(res.values.policy_store_id)
-    const own = asString(declared.find((candidate) => candidate.address === address)?.values.id)
-    return known === undefined || known === own ? address : undefined
+    return known === undefined || known === asString(store?.values.id) ? store?.address : undefined
   }
 
   // A schema is part of its store, as it is a property of the store in CloudFormation. One that names

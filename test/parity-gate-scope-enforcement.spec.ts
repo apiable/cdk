@@ -79,6 +79,8 @@ interface Mutation {
   readonly scenario: string
   readonly name: string
   readonly base?: () => Channels
+  /** The channels the mutation is planted in; both unless the mistake exists in one language only. */
+  readonly only?: Mutated[]
   readonly cfn?: (t: Template) => void
   readonly terraform?: (p: Plan) => void
   /** A fragment the divergence naming the mutated channel carries. */
@@ -100,6 +102,38 @@ const addPlanStatement = (p: Plan, name: string, text: string, at = p.planned_va
   const store = { references: [`${STORE}.id`, STORE] }
   p.configuration.root_module.resources.push({ address, type: 'aws_verifiedpermissions_policy', expressions: { policy_store_id: store } })
 }
+
+const OTHER_STORE = 'aws_verifiedpermissions_policy_store.other'
+
+/** Channels that declare a second decision store, which holds nothing. */
+const twoStores = (): Channels => {
+  const run = channels()
+  const tags = { 'apiable:logical-id': 'other-store' }
+  for (const t of [run.cdk, run.cfn]) {
+    addResource(t, 'Other', 'AWS::VerifiedPermissions::PolicyStore', {
+      ValidationSettings: { Mode: 'STRICT' },
+      Tags: [{ Key: 'apiable:logical-id', Value: 'other-store' }],
+    })
+  }
+  addPlanned(run.terraform, 'other', 'aws_verifiedpermissions_policy_store', { validation_settings: [{ mode: 'STRICT' }], tags })
+  return run
+}
+
+/** Set what a planned policy's or schema's store id expression references. */
+const storeReferences = (p: Plan, address: string, references: string[]): void => {
+  configuredAt(p, address).expressions.policy_store_id = { references }
+}
+const PLAIN_STORE = [`${STORE}.id`, STORE]
+
+const storeMutation = (name: string, address: string, references: string[], without: Removal, base?: () => Channels): Mutation => ({
+  scenario: 'S6',
+  name,
+  base,
+  only: ['terraform'],
+  terraform: (p) => storeReferences(p, address, references),
+  expect: address === SCHEMA ? 'aws_verifiedpermissions_schema' : 'in:literal:',
+  without,
+})
 
 const READ_STATEMENT = 'ReadPolicy.Properties.Definition.Static.Statement'
 const VALIDATION_MODE = 'Store.Properties.ValidationSettings.Mode'
@@ -286,6 +320,20 @@ const MUTATIONS: Mutation[] = [
     // The two share one identity, so only the collision tells them apart.
     without: all(collisions, rows('policy-statement:'), (m) => ({ ...m, graph: { ...m.graph, nodes: [...new Map(m.graph.nodes.map((n) => [n.ref, n])).values()] } })),
   },
+  storeMutation('a statement whose store may come from a variable', 'aws_verifiedpermissions_policy.p0', ['var.store_override', ...PLAIN_STORE], policies),
+  storeMutation(
+    'a schema whose store may come from a variable',
+    SCHEMA,
+    ['var.store_override', ...PLAIN_STORE],
+    all(rows('policy-store-schema:'), kind('aws_verifiedpermissions_schema')),
+  ),
+  storeMutation(
+    'a statement placed by a choice between two stores',
+    'aws_verifiedpermissions_policy.p0',
+    [...PLAIN_STORE, `${OTHER_STORE}.id`, OTHER_STORE],
+    policies,
+    twoStores,
+  ),
   withSchema('S8', 'an action missing', 'actions.get /orders', undefined),
   withSchema('S8', 'a different scope group', 'actions.get /orders.memberOf', [{ id: 'orders:write' }]),
   withSchema('S8', 'a changed context type', 'commonTypes.Context.attributes.scopes.element.type', 'Long'),
@@ -426,7 +474,7 @@ const expectAgreement = (run: Channels): void => {
 const catches = (scenario: string): void => {
   for (const mutation of MUTATIONS.filter((m) => m.scenario === scenario)) {
     expectAgreement((mutation.base ?? channels)())
-    for (const channel of BOTH) expectFailure(gate(mutated(mutation, channel)), channel, mutation.expect)
+    for (const channel of mutation.only ?? BOTH) expectFailure(gate(mutated(mutation, channel)), channel, mutation.expect)
   }
 }
 
@@ -721,7 +769,7 @@ describe('013-1-43 parity check — scope-enforcement kinds', () => {
   it.each(MUTATIONS.map((m) => [`${m.scenario} ${m.name}`, m] as const))(
     'S25: the comparison is live — %s fails the gate, and passes once the comparison is taken out',
     (_name, mutation) => {
-      for (const channel of BOTH) {
+      for (const channel of mutation.only ?? BOTH) {
         const reduced = mutated(mutation, channel)
         expect(gate(reduced).passed).toBe(false)
         const without = gate(reduced.map(mutation.without))
