@@ -10,7 +10,11 @@ module.exports = {
     // ESM emit by the .mjs extension), so a dedicated transformer compiles it to CommonJS — the real handler
     // functions then execute in the handler unit tests rather than only being asserted against as source text.
     '^.+\\.mjs$': '<rootDir>/test/support/mjs-commonjs-transformer.cjs',
+    // The scope-enforcement authorizer's vendored token library ships ESM only; the same transformer lets the
+    // handler specs run the vendored files themselves.
+    '/scope-enforcement-oidc/node_modules/jose/.+\\.js$': '<rootDir>/test/support/mjs-commonjs-transformer.cjs',
   },
+  transformIgnorePatterns: ['/node_modules/(?!jose/)', '\\.pnp\\.[^\\/]+$'],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'mjs', 'json', 'node'],
   // Seeds the authorizer's runtime env before its handler module is imported (cold-start parse), so the
   // handler unit tests can exercise the allow path against a known required-scope map. Harmless to the
@@ -31,6 +35,7 @@ module.exports = {
     '^@apiable/cdk-usagelogs-stream$': '<rootDir>/lib/logs-stream/index.ts',
     '^@apiable/cdk-usagetokens-stream$': '<rootDir>/lib/logs-stream/index.ts',
     '^@apiable/cdk-usage-events$': '<rootDir>/lib/usage-events/index.ts',
+    '^@apiable/cdk-scope-enforcement-oidc$': '<rootDir>/lib/scope-enforcement-oidc/index.ts',
     '^@apiable/parity-gate$': '<rootDir>/lib/parity-gate/index.ts',
     '^@apiable/umbrella$': '<rootDir>/lib/umbrella/index.ts',
     '^@apiable/cdk-ssm-composition$': '<rootDir>/lib/ssm-composition/index.ts',

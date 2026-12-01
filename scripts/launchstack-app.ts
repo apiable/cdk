@@ -9,6 +9,7 @@ import {
   buildPublishedTokensStack as buildUsageTokensStreamStack,
 } from '../lib/logs-stream'
 import { buildPublishedStack as buildUsageEventsStack } from '../lib/usage-events'
+import { buildPublishedStack as buildScopeEnforcementOidcStack } from '../lib/scope-enforcement-oidc'
 
 /**
  * Registers every published launch-stack stack on `app`, each under its construct name, so
@@ -25,6 +26,7 @@ export const registerPublishedStacks = (app: cdk.App): void => {
   buildUsageLogsStreamStack(app)
   buildUsageTokensStreamStack(app)
   buildUsageEventsStack(app)
+  buildScopeEnforcementOidcStack(app)
 }
 
 if (require.main === module) {

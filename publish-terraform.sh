@@ -22,6 +22,7 @@ case "${CONSTRUCT_NAME}" in
   apiable-lambda-authorizer) VERSION="$(node -p "require('./lib/lambda-authorizer/package.json').version")" ;;
   apiable-usagelogs-stream | apiable-usagetokens-stream) VERSION="$(node -p "require('./lib/logs-stream/package.json').version")" ;;
   apiable-usage-events) VERSION="$(node -p "require('./lib/usage-events/package.json').version")" ;;
+  apiable-scope-enforcement-oidc) VERSION="$(node -p "require('./lib/scope-enforcement-oidc/package.json').version")" ;;
   *) echo "unknown construct: ${CONSTRUCT_NAME}" >&2; exit 1 ;;
 esac
 MODULE_DIR="terraform/${CONSTRUCT_NAME}"

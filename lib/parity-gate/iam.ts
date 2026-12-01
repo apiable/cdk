@@ -55,7 +55,9 @@ const conditionOf = (condition: unknown, resolveOperand: (operand: unknown) => s
   if (!isRecord(condition)) return undefined
   const operators = Object.keys(condition).sort()
   const canonical = operators.map((operator) => {
-    const operands = asRecord(condition[operator])
+    const operands = condition[operator]
+    // An operator written as an intrinsic has no operand map; it compares as it is written.
+    if (!isRecord(operands)) return [operator, JSON.stringify(operands)] as const
     const keys = Object.keys(operands).sort()
     const pairs = keys.map((key) => [key, [...toList(operands[key])].map(resolveOperand).sort()] as const)
     return [operator, pairs] as const
@@ -143,4 +145,37 @@ export const trustedAccountsOf = (doc: unknown, resolve: (v: unknown) => string)
     }
   }
   return accounts.size > 0 ? [...accounts].sort().join(',') : undefined
+}
+
+/** One `aws:SourceIp` operand list of a statement's condition, with the statement and operator it sits under. */
+export interface AddressPin {
+  readonly statement: number
+  readonly operator: string
+  readonly operands: readonly unknown[]
+}
+
+/**
+ * Separate the address ranges from a policy document: each `aws:SourceIp` operand list is replaced by
+ * `token`, so the grant comparison still holds the operator and key, and the ranges are returned to be
+ * compared by what each channel resolves them to.
+ */
+export const separateAddressPins = (doc: unknown, token: string): { document: unknown; pins: AddressPin[] } => {
+  const pins: AddressPin[] = []
+  const statements = asArray(asRecord(doc).Statement).map((entry, statement) => {
+    const record = asRecord(entry)
+    if (!isRecord(record.Condition)) return record
+    const condition = Object.fromEntries(
+      Object.entries(record.Condition).map(([operator, operands]) => {
+        if (!isRecord(operands)) return [operator, operands]
+        const separated = Object.entries(operands).map(([key, value]) => {
+          if (key.toLowerCase() !== 'aws:sourceip') return [key, value]
+          pins.push({ statement, operator, operands: toList(value) })
+          return [key, token]
+        })
+        return [operator, Object.fromEntries(separated)]
+      }),
+    )
+    return { ...record, Condition: condition }
+  })
+  return { document: { ...asRecord(doc), Statement: statements }, pins }
 }

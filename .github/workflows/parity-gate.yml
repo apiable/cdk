@@ -20,6 +20,7 @@ on:
       - 'jest.config.js'
       - 'check-gateway-role-module.sh'
       - 'check-cognito-pool-role-module.sh'
+      - 'scripts/scope-enforcement-tf-*.mjs'
       - 'test-check-gateway-role-module.sh'
       - 'test-check-cognito-pool-role-module.sh'
       - '.github/workflows/parity-gate.yml'
@@ -406,5 +407,31 @@ jobs:
       # Terraform side diffs the committed `terraform show -json` fixture; refreshing that fixture
       # from a real credentialed plan, and the S9 live deploy, run only in the apiable-logging
       # account via `npm run test:live` — out of this default gate.
+      - name: terraform validate (scope-enforcement module)
+        working-directory: terraform/apiable-scope-enforcement-oidc
+        run: |
+          terraform init -backend=false -input=false
+          terraform fmt -check
+          terraform validate
+
+      - name: the published scope-enforcement module archive validates on its own
+        run: |
+          MODULE_ZIP="dist/launchstack/apiable-scope-enforcement-oidc/$(node -p "require('./lib/scope-enforcement-oidc/package.json').version")/terraform.zip"
+          UNPACKED="$(mktemp -d)"
+          python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "${MODULE_ZIP}" "${UNPACKED}"
+          terraform -chdir="${UNPACKED}" init -backend=false -input=false
+          terraform -chdir="${UNPACKED}" validate
+
+      - name: the scope-enforcement module agrees with the mapping check's examples
+        run: node scripts/scope-enforcement-tf-examples.mjs
+
+      # Applied against a mocked provider, so no credentials: the committed fixture is held to a fresh one, and
+      # the parity run below compares the fresh one with the other channels.
+      - name: terraform regen ground-truths the committed fixture (scope-enforcement)
+        run: |
+          node scripts/scope-enforcement-tf-show.mjs "${RUNNER_TEMP}/scope-enforcement-show.json"
+          npx ts-node scripts/parity-tf-regen-check.ts "${RUNNER_TEMP}/scope-enforcement-show.json" test/fixtures/parity-gate/terraform-scope-enforcement-oidc-show.json ${{ env.AWS_REGION }} 111111111111
+          echo "SCOPE_ENFORCEMENT_TF_SHOW=${RUNNER_TEMP}/scope-enforcement-show.json" >> "${GITHUB_ENV}"
+
       - name: Run parity gate (static tiers)
         run: npm test

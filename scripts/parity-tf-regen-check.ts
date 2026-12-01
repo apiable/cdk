@@ -35,6 +35,7 @@ const meaningOf = (model: ChannelModel): unknown => ({
   secrets: [...model.secrets].map((secret) => `${secret.ref}:${secret.wired}`).sort(),
   oauth: model.oauth ?? null,
   oauthByClient: model.oauthByClient ?? null,
+  defects: [...(model.defects ?? [])].sort(),
 })
 
 /** The two meanings and whether they agree: the fresh plan under its deploying account, the committed fixture under its own. */

@@ -1,0 +1,14 @@
+{
+  "name": "@apiable/cdk-scope-enforcement-oidc",
+  "version": "1.0.0",
+  "description": "Apiable CDK construct kit: gateway scope enforcement per method and route for an OIDC issuer, decided by Amazon Verified Permissions, with one-click CloudFormation provisioning.",
+  "main": "index.ts",
+  "types": "index.ts",
+  "peerDependencies": {
+    "aws-cdk-lib": "2.137.0",
+    "constructs": "^10.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

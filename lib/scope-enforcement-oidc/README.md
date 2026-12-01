@@ -1,0 +1,107 @@
+# apiable-scope-enforcement-oidc
+
+Scope enforcement per resource and per method on an existing API Gateway REST API, for access tokens from your own
+OIDC issuer. A small `REQUEST` authorizer verifies the token and Amazon Verified Permissions decides, from one rule per
+scope, in your own AWS account. Apiable is never on the request path.
+
+Published three ways, held equal by the release parity gate: the `ScopeEnforcementOidc` CDK construct, a one-click
+CloudFormation template, and the Terraform module `terraform/apiable-scope-enforcement-oidc`.
+
+## Inputs
+
+| Meaning | CDK | CloudFormation | Terraform |
+|---|---|---|---|
+| Which scope each method and route needs | `mapping` | `CedarSchema` and `ScopeList`, generated from the mapping | `mapping` |
+| OIDC issuer, `https://` only | `issuerUrl` | `IssuerUrl` | `issuer_url` |
+| REST API | `restApiId` | `RestApiId` | `rest_api_id` |
+| Claim naming the client, default `client_id` | `principalClaim` | `PrincipalClaim` | `principal_claim` |
+| Name (not ARN) of your Apiable gateway role | `gatewayRoleName` | `GatewayRoleName` | `gateway_role_name` |
+| Address Apiable calls from | `egressCidr` | `ApiableEgressCidr` | `egress_cidr` |
+
+A mapping is a list of `{ method, path, scope }`, for example `GET /orders/{proxy+}` needs `orders:read`. Methods are
+named one by one (`ANY` is refused). Scope names are used exactly as you write them; they may hold any printable
+character except a space, `"`, `\` and `,`.
+
+The one-click template takes the generated values, never the mapping. Generate them with the published mapping check
+(`generator.zip`, beside the template at the same version):
+
+```js
+const { launchValues } = require('./mapping.js')
+const { CedarSchema, ScopeList } = launchValues({ mapping, issuerUrl })
+```
+
+It refuses an empty mapping, a method and route named twice, a scope outside the safe set, a schema over the 4 KB
+parameter cap and an issuer that is not `https://`, naming the entry or input. Leave "roll back on failure" on when you
+launch: a refused launch then leaves nothing behind.
+
+## What it creates
+
+A Verified Permissions policy store (`STRICT`, no identity source) with its schema, one rule per scope, the authorizer
+function and its role (`verifiedpermissions:IsAuthorized` on this store, and its own logs), the invoke permission for
+this authorizer, and the `REQUEST` authorizer named `apiable-scope-enforcement-oidc`.
+
+**It also adds one grant to your Apiable gateway role**: `verifiedpermissions:GetPolicyStore` on this store only, from
+Apiable's address only. Deleting the stack removes it. Launching therefore needs `iam:PutRolePolicy` on that role.
+
+Outputs: `PolicyStoreId`, `PolicyStoreArn`, `AuthorizerId` (Terraform `policy_store_id`, `policy_store_arn`,
+`authorizer_id`), and the settings below.
+
+## Attaching the authorizer
+
+The template changes no method of your API.
+
+1. Set the API's key source to `AUTHORIZER`.
+2. On each method in your mapping set Authorization to `apiable-scope-enforcement-oidc` and require an API key.
+3. Attach **every other method** of the API too, those your mapping does not name: the authorizer refuses them.
+4. Deploy the API to its stage.
+
+List the methods with `aws apigateway get-resources --rest-api-id <id> --embed methods`.
+
+A method with no authorizer, or with another authorizer, is outside this template's protection, an unauthenticated
+CORS preflight `OPTIONS` included. This covers every method added to the API later: a new method is not protected until
+it is attached to this authorizer and the API is deployed to its stage, so run the listing command after each change.
+
+## What a caller gets
+
+- `401` for no token, or a token that fails verification (signature, issuer, expiry, not yet valid, unknown key,
+  unsupported algorithm). Algorithms: RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512, EdDSA. There is
+  no audience check.
+- `403` for a verified token without the needed scope, without the principal claim, or on a method and route the
+  mapping does not name.
+- `500` when the issuer or Verified Permissions cannot be reached. Never `401`, never allowed.
+- The usage plan key is the token's `apiable_api_key` claim.
+
+The issuer's keys are kept for ten minutes, and fetched again sooner (at most once in 30 seconds) when a token names a
+key that is not among them. A call that needs a fetch which fails is answered `500`.
+
+Scopes are read from `scope`, or from `scp` when there is no `scope`: a space-separated string or an array of strings.
+
+The authorizer logs the client id, the action, the decision, the determining policies and the decision time. It never
+logs a token, other claims, scopes or API keys.
+
+## Caching and revocation
+
+Answers are cached for 300 seconds per token, method and route. A token already let through on a method and route keeps
+being let through there for up to 300 seconds after it expires, and a change to the rules takes effect within 300
+seconds. An allow never covers another method or route. The authorizer does not ask the issuer whether a token was
+revoked, so withdrawing a token, a scope or a client at the issuer reaches tokens already issued only when they expire,
+plus up to 300 seconds. If you need a faster cut-off, issue shorter-lived tokens.
+
+## Issuers
+
+| Issuer | Principal claim | Scope claim | Checked |
+|---|---|---|---|
+| Keycloak | `azp` | `scope`, a string | confirmed against a real token |
+| Duende IdentityServer | `client_id` | `scope`, an array | confirmed against a real token |
+| Amazon Cognito | `client_id` | `scope`, a string | confirmed against a real token |
+| Okta (needs a custom authorization server) | `cid` | `scp`, an array | from the vendor's documentation, not yet confirmed against a token (2026-11-30) |
+| Auth0 | `azp` | `scope`, a string | from the vendor's documentation, not yet confirmed against a token (2026-11-30) |
+
+## Cost
+
+Verified Permissions charges per authorization request and has a request quota per policy store; see its pricing and
+quotas pages. The cache means one request per token, method and route per 300 seconds.
+
+## Map mode
+
+`apiable-lambda-authorizer`'s `requiredScopeMap` / `required_scope_map` (map mode, Cognito only) remains supported.

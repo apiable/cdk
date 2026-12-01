@@ -15,7 +15,21 @@ import {
   Channel,
   ChannelModel,
   cognitoDiscovery,
+  DEFAULT_AUTHORIZER_TTL_SECONDS,
+  deployedPoolArn,
   discoveryValueRows,
+  EGRESS_RANGE_TOKEN,
+  egressPinKey,
+  EgressRange,
+  egressRows,
+  identitySourceSet,
+  MODE_NOT_STATED,
+  NO_DEFAULT_RANGE,
+  NO_SCHEMA,
+  providerSet,
+  ReduceOptions,
+  ttlSeconds,
+  unreadable,
   grantedAccountsValue,
   identityCollisionsOf,
   namespaceByRef,
@@ -31,6 +45,9 @@ import {
 } from './model'
 import {
   canonicaliseAuthorizerName,
+  CEDAR_SCHEMA_VAR_KEY,
+  EGRESS_PIN_VAR_KEY,
+  SCOPE_LIST_VAR_KEY,
   canonicaliseHostedDomain,
   canonicaliseLogsBucketParam,
   HOSTED_DOMAIN_PREFIX,
@@ -45,6 +62,8 @@ import {
   EXTERNAL_ID_VAR_REFERENCE,
   USER_POOL_ID_TOKEN,
   USER_POOL_ID_VAR_KEY,
+  REST_API_ID_VAR_KEY,
+  canonicaliseRestApiGrant,
   USER_POOL_ID_VAR_REFERENCE,
   LOGS_BUCKET_VAR_REFERENCE,
   missingDeclaredId,
@@ -54,7 +73,8 @@ import {
   TENANT_NAME_VAR_REFERENCE,
   VALUE_BEARING_KINDS,
 } from './canonical'
-import { grantsFromPolicyDocument, resolvedPrincipalsOf, trustedAccountsOf } from './iam'
+import { grantsFromPolicyDocument, resolvedPrincipalsOf, separateAddressPins, trustedAccountsOf } from './iam'
+import { canonicalCedarSchema, readCedarStatement } from './cedar'
 import { asArray, asRecord, asScalarString, asString, asStringArray, isRecord } from './narrow'
 
 const SECRET_KEY = /(secret|password|private_?key|signing_?key|token|api_?key)/i
@@ -292,8 +312,6 @@ const collectValues = (kind: string, values: Record<string, unknown>): Record<st
   if (kind === 'apigateway-authorizer') {
     const type = asString(values.type)
     if (type !== undefined) out['authorizer-type'] = type
-    const identitySource = asString(values.identity_source)
-    if (identitySource !== undefined) out['authorizer-identity-source'] = identitySource.split('.').pop() ?? identitySource
     const apiKeySource = asString(values.api_key_source)
     if (apiKeySource !== undefined) out['authorizer-api-key-source'] = apiKeySource
   }
@@ -305,6 +323,173 @@ const collectValues = (kind: string, values: Record<string, unknown>): Record<st
   }
   return out
 }
+
+/** The references of one configuration expression. */
+const referencesIn = (expression: unknown): string[] => asStringArray(asRecord(expression).references)
+
+/** The variables, locals and module outputs an expression reads, each named once. */
+const inputsReadBy = (expression: unknown): string[] => [
+  ...new Set(
+    referencesIn(expression)
+      .filter((reference) => /^(var|local|module)\./.test(reference))
+      .map((reference) => reference.split(/[.[]/).slice(0, 2).join('.')),
+  ),
+]
+
+/** The plan's own inputs: each variable's planned value, and whether the module declares a default for it. */
+interface PlanInputs {
+  readonly value: (name: string) => unknown
+  readonly declaredDefault: (name: string) => unknown
+  readonly requiredWithoutDefault: (name: string) => boolean
+}
+
+const planInputs = (root: Record<string, unknown>): PlanInputs => {
+  const declarations = asRecord(asRecord(asRecord(root.configuration).root_module).variables)
+  return {
+    value: (name) => asRecord(asRecord(root.variables)[name]).value,
+    declaredDefault: (name) => asRecord(declarations[name]).default,
+    requiredWithoutDefault: (name) => isRecord(declarations[name]) && !('default' in asRecord(declarations[name])),
+  }
+}
+
+/** Whether an expression reads exactly the one named variable, and that variable has no default. */
+const takenFromNamedInput = (expression: unknown, name: string, inputs: PlanInputs): boolean =>
+  inputsReadBy(expression).join() === `var.${name}` && inputs.requiredWithoutDefault(name)
+
+/**
+ * An authorizer's identity sources, result lifetime and pool providers, from the values the plan knows.
+ * An attribute the configuration sets but the plan does not know is unreadable, never its default. So is
+ * a provider list with any entry unknown: the configuration's references do not show what else it holds.
+ */
+const authorizerRows = (
+  values: Record<string, unknown>,
+  expressions: Record<string, unknown>,
+  readProvider: (arn: string) => string,
+): Record<string, string> => {
+  const rows: Record<string, string> = {}
+  const unread = unreadable('terraform')
+  const unknown = (attribute: string): boolean => (values[attribute] ?? undefined) === undefined && expressions[attribute] !== undefined
+  const identitySource = asString(values.identity_source)
+  if (identitySource !== undefined) rows['authorizer-identity-source'] = identitySourceSet(identitySource)
+  else if (unknown('identity_source')) rows['authorizer-identity-source'] = unread
+  const ttl = values.authorizer_result_ttl_in_seconds
+  if (ttl === undefined || ttl === null) {
+    rows['authorizer-result-ttl'] = unknown('authorizer_result_ttl_in_seconds') ? unread : DEFAULT_AUTHORIZER_TTL_SECONDS
+  } else rows['authorizer-result-ttl'] = ttlSeconds(ttl) ?? unread
+  const planned = asArray(values.provider_arns)
+  if (unknown('provider_arns') || planned.some((arn) => typeof arn !== 'string')) rows['authorizer-provider-arns'] = unread
+  else if (planned.length > 0 || values.type === 'COGNITO_USER_POOLS') {
+    rows['authorizer-provider-arns'] = providerSet(asStringArray(planned).map(readProvider))
+  }
+  return rows
+}
+
+const storeValidationMode = (values: Record<string, unknown>, expressions: Record<string, unknown>): string => {
+  const expression = block(expressions.validation_settings).mode
+  const mode = asString(block(values.validation_settings).mode)
+  if (inputsReadBy(expression).length > 0) return unreadable('terraform')
+  if (mode !== undefined) return mode
+  return expression === undefined ? MODE_NOT_STATED : unreadable('terraform')
+}
+
+/**
+ * A decision store's schema as one comparable value. With a launch schema the module must take it from
+ * the named variable, which has no default; without one, a schema built from any input is unreadable.
+ */
+const storeSchema = (
+  schema: TfResource | undefined,
+  expressions: Record<string, unknown>,
+  inputs: PlanInputs,
+  launchSchema: string | undefined,
+  schemaInput: string,
+): { value: string; defect?: string } => {
+  const expression = block(expressions.definition).value
+  const defect =
+    launchSchema !== undefined && !takenFromNamedInput(expression, schemaInput, inputs)
+      ? `the decision store schema is not taken from its named launch input var.${schemaInput} with no default`
+      : undefined
+  if (schema === undefined) return { value: NO_SCHEMA, defect }
+  if (launchSchema === undefined && inputsReadBy(expression).length > 0) return { value: unreadable('terraform'), defect }
+  return { value: canonicalCedarSchema(block(schema.values.definition).value) ?? unreadable('terraform'), defect }
+}
+
+/**
+ * Whether the plan shows that a policy's address range came from the named egress variable. A plan keeps
+ * one list of references for the whole document and none of its literals, so it shows that only for a
+ * document with a single range, which reads the variable, holds its value exactly once, and reads no
+ * other variable with the same value. Anything else is not taken from the input.
+ */
+const rangeShownFromEgressInput = (policy: string, operands: readonly unknown[], policyExpression: unknown, inputs: PlanInputs): boolean => {
+  const planned = asString(inputs.value(EGRESS_PIN_VAR_KEY))
+  const named = `var.${EGRESS_PIN_VAR_KEY}`
+  const read = inputsReadBy(policyExpression)
+  return (
+    planned !== undefined &&
+    operands.length === 1 &&
+    operands[0] === planned &&
+    policy.split(planned).length === 2 &&
+    read.includes(named) &&
+    !read.some((other) => other !== named && inputs.value(other.replace(/^var\./, '')) === planned)
+  )
+}
+
+/** The range one pin operand list applies, and its default: the named egress variable's. */
+const egressOperands = (operands: readonly unknown[], inputs: PlanInputs): { resolved: string; default: string } => ({
+  resolved: operands.map((operand) => asString(operand) ?? unreadable('terraform')).sort().join(','),
+  default: asString(inputs.declaredDefault(EGRESS_PIN_VAR_KEY)) ?? NO_DEFAULT_RANGE,
+})
+
+/**
+ * A permission statement's text, and its identity: the scope it permits within its store. One whose
+ * scope cannot be told keeps a channel-local identity and is a defect, as in CloudFormation.
+ */
+const policyStatement = (res: TfResource, channel: Channel, storeIdentity: string): { ref: string; text: string; defect?: string } => {
+  const statement = asString(block(block(res.values.definition).static).statement)
+  const read = statement === undefined ? { canonical: unreadable(channel), scope: undefined } : readCedarStatement(statement)
+  const scope = read.scope ?? `{no-scope}:${channel}:${res.address}`
+  return {
+    ref: nodeRef('verifiedpermissions-policy', `${scope}:in:${storeIdentity}`),
+    text: read.canonical,
+    ...(read.scope === undefined ? { defect: `the scope of permission statement ${res.address} cannot be told` } : {}),
+  }
+}
+
+/**
+ * An inline policy's grants. A standalone one, on a role the plan does not declare, also compares its
+ * address pins by their resolved and default ranges, and takes them from the named egress variable.
+ */
+const inlinePolicyGrants = (
+  policy: unknown,
+  standalone: boolean,
+  policyExpression: unknown,
+  inputs: PlanInputs,
+  grantsOf: (document: unknown) => PermissionGrant[],
+): { grants: PermissionGrant[]; ranges: EgressRange[]; defects: string[] } => {
+  const document = parseJson(policy)
+  const separated = standalone ? separateAddressPins(document, EGRESS_RANGE_TOKEN) : { document, pins: [] }
+  const grants = grantsOf(separated.document)
+  const ranges: EgressRange[] = []
+  const defects: string[] = []
+  const operands = separated.pins.flatMap((pin) => pin.operands)
+  const bound = rangeShownFromEgressInput(asString(policy) ?? '', operands, policyExpression, inputs)
+  for (const pin of separated.pins) {
+    ranges.push({ pin: egressPinKey(grants[pin.statement], pin.operator), ...egressOperands(pin.operands, inputs) })
+    if (!bound) {
+      defects.push(`the address range of ${grants[pin.statement].ref} is not taken from the named egress input var.${EGRESS_PIN_VAR_KEY}`)
+    }
+  }
+  return { grants, ranges, defects }
+}
+
+/** The types of the resources declared in child modules, with their addresses. */
+const childModuleResources = (module: unknown): { address: string; type: string }[] =>
+  asArray(asRecord(module).child_modules).flatMap((child) => [
+    ...asArray(asRecord(child).resources)
+      .map(asRecord)
+      .filter((entry) => asString(entry.mode) !== 'data')
+      .map((entry) => ({ address: asString(entry.address) ?? '', type: asString(entry.type) ?? '' })),
+    ...childModuleResources(child),
+  ])
 
 const collectCosmetics = (kind: string, values: Record<string, unknown>): Record<string, string> => {
   const cosmetics: Record<string, string> = {}
@@ -398,9 +583,16 @@ const referencesOf = (expression: unknown, addresses: ReadonlySet<string>): { ad
  * Reduce parsed `terraform show -json` output into a {@link ChannelModel}. `deployAccount` is the
  * account a credentialed plan resolved `data.aws_caller_identity` into; supplied so the incidental
  * deploying account drops out of the bucket-policy by-value write-grant, matching the published CFN
- * channel where the deploying account is the digit-less `AWS::AccountId` token.
+ * channel where the deploying account is the digit-less `AWS::AccountId` token. `options` carries the
+ * run's launch values. A schema resource is read as its decision store's schema, not as a node.
  */
-export const reduceTerraformShowJson = (plan: unknown, channel: Channel = 'terraform', region?: string, deployAccount?: string): ChannelModel => {
+export const reduceTerraformShowJson = (
+  plan: unknown,
+  channel: Channel = 'terraform',
+  region?: string,
+  deployAccount?: string,
+  options: ReduceOptions = {},
+): ChannelModel => {
   const root = asRecord(plan)
   const plannedResources = asArray(asRecord(asRecord(root.planned_values).root_module).resources)
   const wellFormed = isRecord(plan) && isRecord(root.planned_values) && plannedResources.length > 0
@@ -427,7 +619,7 @@ export const reduceTerraformShowJson = (plan: unknown, channel: Channel = 'terra
   const tokeniseUserPoolId = (value: string): string =>
     requiredUserPoolId === undefined ? value : value.split(requiredUserPoolId).join(USER_POOL_ID_TOKEN)
 
-  const resources: TfResource[] = plannedResources
+  const declared: TfResource[] = plannedResources
     .map((entry) => asRecord(entry))
     .filter((entry) => asString(entry.address) !== undefined && asString(entry.type) !== undefined)
     // An AWS-managed-policy attachment carries no custom security grant and no load-bearing value the
@@ -445,6 +637,41 @@ export const reduceTerraformShowJson = (plan: unknown, channel: Channel = 'terra
       type: asString(entry.type) ?? '',
       values: asRecord(entry.values),
     }))
+
+  const inputs = planInputs(root)
+  const expressionsByAddress = new Map(
+    asArray(asRecord(asRecord(root.configuration).root_module).resources)
+      .map(asRecord)
+      .map((record) => [asString(record.address) ?? '', record] as const),
+  )
+  // A `for_each` or `count` instance is planned under an indexed address and configured under the bare one.
+  const configurationOf = (address: string): Record<string, unknown> => expressionsByAddress.get(address.replace(/\[.*\]$/, '')) ?? {}
+  const expressionsOf = (address: string): Record<string, unknown> => asRecord(configurationOf(address).expressions)
+  // The store a policy or schema belongs to: the one its expression is a plain reference to, naming the
+  // store or its id and nothing else, unless the plan knows a store id that is not that store's own.
+  const storeOf = (res: TfResource): string | undefined => {
+    const references = referencesIn(expressionsOf(res.address).policy_store_id)
+    const store = declared.find(
+      (candidate) =>
+        candidate.type === 'aws_verifiedpermissions_policy_store' &&
+        references.length > 0 &&
+        references.every((reference) => reference === candidate.address || reference === `${candidate.address}.id`),
+    )
+    const known = asString(res.values.policy_store_id)
+    return known === undefined || known === asString(store?.values.id) ? store?.address : undefined
+  }
+
+  // A schema is part of its store, as it is a property of the store in CloudFormation. One that names
+  // no store of this plan stays a resource of its own, which the gate cannot compare.
+  const schemaByStore = new Map<string, TfResource>()
+  const extraSchemaStores: string[] = []
+  const resources = declared.filter((res) => {
+    const store = res.type === 'aws_verifiedpermissions_schema' ? storeOf(res) : undefined
+    if (store === undefined) return true
+    if (schemaByStore.has(store)) extraSchemaStores.push(store)
+    schemaByStore.set(store, res)
+    return false
+  })
 
   const addresses = new Set(resources.map((r) => r.address))
   const refToNode = new Map<string, string>()
@@ -589,14 +816,41 @@ export const reduceTerraformShowJson = (plan: unknown, channel: Channel = 'terra
     }
   }
 
+  const defects: string[] = []
+  const statementByAddress = new Map<string, string>()
+  // A permission statement is keyed by the scope it permits within its store, as in CloudFormation.
+  for (const res of resources) {
+    if (kindByAddress.get(res.address) !== 'verifiedpermissions-policy') continue
+    const storeAddress = storeOf(res)
+    const storeIdentity =
+      storeAddress !== undefined
+        ? discriminatorOf(refToNode.get(storeAddress) ?? storeAddress)
+        : `literal:${tfResolve(res.values.policy_store_id)}`
+    const statement = policyStatement(res, channel, storeIdentity)
+    refToNode.set(res.address, statement.ref)
+    statementByAddress.set(res.address, statement.text)
+    if (statement.defect !== undefined) defects.push(statement.defect)
+    const configuration = configurationOf(res.address)
+    const loop = configuration.for_each_expression ?? configuration.count_expression
+    const scopesInput = options.mappingInput ?? SCOPE_LIST_VAR_KEY
+    if (options.launch?.scopes !== undefined && !takenFromNamedInput(loop, scopesInput, inputs)) {
+      defects.push(
+        `permission statement ${statement.ref} is not made by a loop over the named launch input var.${scopesInput} with no default`,
+      )
+    }
+  }
+
   // The within-channel identity collisions among value-bearing kinds: two distinct resources that
   // resolved to one node ref clobber each other's load-bearing value row, so the gate must fail on the
   // collision itself rather than silently certify the surviving (last-written) value as parity.
-  const identityCollisions = identityCollisionsOf(
-    resources
-      .filter((res) => VALUE_BEARING_KINDS.has(kindByAddress.get(res.address) ?? ''))
-      .map((res) => refToNode.get(res.address) ?? ''),
-  )
+  const identityCollisions = [
+    ...identityCollisionsOf(
+      resources
+        .filter((res) => VALUE_BEARING_KINDS.has(kindByAddress.get(res.address) ?? ''))
+        .map((res) => refToNode.get(res.address) ?? ''),
+    ),
+    ...extraSchemaStores.map((store) => `${refToNode.get(store)} (more than one schema)`),
+  ]
 
   // A grant resource that is one of this plan's S3 bucket ARNs reduces to that bucket's channel-stable
   // node ref (keeping any trailing object path), so a self-referential bucket ARN reconciles with the
@@ -619,6 +873,11 @@ export const reduceTerraformShowJson = (plan: unknown, channel: Channel = 'terra
     // (KNOWN GAP: it matches no log stream, so logs:PutLogEvents on it grants nothing, but the published
     // stream modules carry it and their frozen parity rows assert parity; telling the two apart is a
     // pending decision, see the 024-3-6 Copilot triage).
+    // A grant on a decision store names its computed ARN, the CloudFormation channel's `GetAtt` of it.
+    if (kindByAddress.get(res.address) === 'verifiedpermissions-policy-store') {
+      const storeArn = normaliseLogical(tfResolve(res.values.arn), region)
+      if (storeArn !== '') arnToNode.set(storeArn, refToNode.get(res.address) ?? res.address)
+    }
     if (kindByAddress.get(res.address) === 'logs-log-group') {
       const logGroupName = normaliseLogical(tfResolve(res.values.name), region)
       if (logGroupName !== '') {
@@ -656,6 +915,18 @@ export const reduceTerraformShowJson = (plan: unknown, channel: Channel = 'terra
   let cosmetics: Record<string, string> = {}
   const grants: PermissionGrant[] = []
   const secrets: SecretRef[] = []
+  const egress: EgressRange[] = []
+  const poolArn = (arn: string): string => {
+    // The planned pool id reads as the token only where the authorizer takes it from the required variable.
+    const raw = asString(userPoolIdInput)
+    const tokenised = raw !== undefined && requiredUserPoolId !== undefined ? arn.split(raw).join(USER_POOL_ID_TOKEN) : arn
+    return deployedPoolArn(tokenised, region, deployAccount)
+  }
+  const poolNodeByArn = new Map(
+    resources
+      .filter((res) => kindByAddress.get(res.address) === 'cognito-user-pool' && asString(res.values.arn) !== undefined)
+      .map((res) => [asString(res.values.arn) as string, refToNode.get(res.address) ?? res.address]),
+  )
   let oauth: OAuthConfig | undefined
   const oauthByClient: Record<string, OAuthConfig> = {}
 
@@ -674,6 +945,26 @@ export const reduceTerraformShowJson = (plan: unknown, channel: Channel = 'terra
     values = { ...values, ...namespaceByRef(collectValues(kind, res.values), ref) }
     cosmetics = { ...cosmetics, ...collectCosmetics(kind, res.values) }
     secrets.push(...collectSecrets(res.values))
+    if (kind === 'apigateway-authorizer') {
+      const expressions = expressionsOf(res.address)
+      const bound = inputsReadBy(expressions.provider_arns).join() === USER_POOL_ID_VAR_REFERENCE
+      // A known ARN that is a pool of this plan reads as that pool's node, as a `GetAtt` of it does.
+      const readProvider = (arn: string): string =>
+        poolNodeByArn.get(arn) ?? (bound ? poolArn(arn) : deployedPoolArn(arn, region, deployAccount))
+      values = { ...values, ...namespaceByRef(authorizerRows(res.values, expressions, readProvider), ref) }
+    }
+    if (kind === 'verifiedpermissions-policy-store') {
+      const attached = schemaByStore.get(res.address)
+      const schemaExpressions = attached === undefined ? {} : expressionsOf(attached.address)
+      const schemaInput = options.mappingInput ?? CEDAR_SCHEMA_VAR_KEY
+      const schema = storeSchema(attached, schemaExpressions, inputs, options.launch?.schema, schemaInput)
+      values[`policy-store-validation-mode:${ref}`] = storeValidationMode(res.values, expressionsOf(res.address))
+      values[`policy-store-schema:${ref}`] = schema.value
+      if (schema.defect !== undefined) defects.push(schema.defect)
+    }
+    if (kind === 'verifiedpermissions-policy') {
+      values[`policy-statement:${ref}`] = statementByAddress.get(res.address) ?? unreadable(channel)
+    }
     if (kind === 'iam-role') {
       const assumePolicy = parseJson(res.values.assume_role_policy)
       // A trust condition operand equal to the planned var.external_id, on a trust that references that
@@ -700,11 +991,16 @@ export const reduceTerraformShowJson = (plan: unknown, channel: Channel = 'terra
       const canonicalisePolicyResource = boundToUserPoolIdVar.has(res.address)
         ? (resource: string): string => canonicaliseResource(tokeniseUserPoolId(resource))
         : canonicaliseResource
-      grants.push(
-        ...grantsFromPolicyDocument(parseJson(res.values.policy), tfResolve, region, 'inline', canonicalisePolicyResource).map(
-          (grant) => ({ ...grant, ref: `${grant.ref}:${ref}` }),
-        ),
+      const standalone = !roleRefByPolicyAddress.has(res.address)
+      const policy = inlinePolicyGrants(res.values.policy, standalone, expressionsOf(res.address).policy, inputs, (document) =>
+        grantsFromPolicyDocument(document, tfResolve, region, 'inline', canonicalisePolicyResource).map((grant) => ({
+          ...grant,
+          ref: `${grant.ref}:${ref}`,
+        })),
       )
+      grants.push(...policy.grants)
+      egress.push(...policy.ranges)
+      defects.push(...policy.defects)
     }
     if (kind === 's3-bucket-policy') {
       grants.push(...bucketPolicyGrants(res.values.policy, region, securedBucketName(securedBucketByPolicyAddress.get(res.address)), canonicaliseResource))
@@ -800,6 +1096,14 @@ export const reduceTerraformShowJson = (plan: unknown, channel: Channel = 'terra
     edges.push({ from: refToNode.get(address) ?? address, to: nodeRef('cognito-user-pool', poolDisc), relation: 'bound-to-pool' })
   }
 
+  // Pooled per pin, not keyed per resource, so two policies never overwrite each other's range.
+  Object.assign(values, egressRows(egress))
+
+  // A child module's resources are not reduced; each is its own node, so it never passes unseen.
+  for (const child of childModuleResources(asRecord(root.planned_values).root_module)) {
+    nodes.push({ ref: nodeRef('child-module', child.address), kind: canonicalTfKind(child.type) })
+  }
+
   const configOutputs = asRecord(asRecord(asRecord(root.configuration).root_module).outputs)
   for (const [, spec] of Object.entries(configOutputs)) {
     const target = referencesOf(asRecord(spec).expression, addresses)[0]
@@ -811,16 +1115,26 @@ export const reduceTerraformShowJson = (plan: unknown, channel: Channel = 'terra
     edges.push({ from: outputRef, to: refToNode.get(target.address) ?? target.address, relation: `exports:${attr}` })
   }
 
+  // The REST API id reads as its token only where the module takes it from the required variable.
+  const restApiId =
+    options.restApiId !== undefined && inputs.value(REST_API_ID_VAR_KEY) === options.restApiId && inputs.requiredWithoutDefault(REST_API_ID_VAR_KEY)
+      ? options.restApiId
+      : undefined
+  const authorizerIds = resources
+    .filter((res) => kindByAddress.get(res.address) === 'apigateway-authorizer')
+    .flatMap((res) => asString(res.values.id) ?? [])
+
   return {
     channel,
     wellFormed,
     graph: { nodes, edges },
     values,
-    grants,
+    grants: grants.map((grant) => canonicaliseRestApiGrant(grant, restApiId, authorizerIds)),
     secrets,
     oauth,
     ...(Object.keys(oauthByClient).length > 0 ? { oauthByClient } : {}),
     cosmetics,
     ...(identityCollisions.length > 0 ? { identityCollisions } : {}),
+    ...(defects.length > 0 ? { defects } : {}),
   }
 }
