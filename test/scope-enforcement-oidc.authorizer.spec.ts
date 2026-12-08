@@ -273,13 +273,42 @@ describe("the issuer's keys over the life of a container", () => {
     await expect(authorizer.call(reader())).rejects.toThrow(unauthenticated)
   })
 
-  it('answers our error, never Allow, when kept keys are too old and cannot be read again', async () => {
+  // contract: S16
+  it('keeps trusting the last keys read for an hour after the issuer stops answering, then answers our error', async () => {
+    const authorizer = startAuthorizer(keys, { CACHE_TTL_SECONDS: '0' })
+    await authorizer.call(reader())
+    delete authorizer.served[JWKS_URI]
+    after(601)
+    expect(effect(await authorizer.call(reader()))).toBe('Allow')
+    expect(authorizer.lines()).toContainEqual(expect.objectContaining({ fault: 'ours', dependency: 'issuer_keys', class: 'stale_keys' }))
+    after(3000)
+    expect(effect(await authorizer.call(reader()))).toBe('Allow')
+    after(601)
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.decisions).toHaveLength(3)
+  })
+
+  // contract: S16
+  it('answers our error, never 401, for a key it does not hold while the issuer cannot be read', async () => {
     const authorizer = startAuthorizer(keys)
     await authorizer.call(reader())
     delete authorizer.served[JWKS_URI]
     after(601)
-    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
-    expect(authorizer.decisions).toHaveLength(1)
+    await authorizer.call(reader())
+    after(31)
+    await expect(authorizer.call(rotatedToken())).rejects.toThrow(ourError)
+  })
+
+  // contract: S16
+  it('asks the issuer at most once in 30 seconds while it is down', async () => {
+    const authorizer = startAuthorizer(keys, { CACHE_TTL_SECONDS: '0' })
+    await authorizer.call(reader())
+    delete authorizer.served[JWKS_URI]
+    after(601)
+    await authorizer.call(reader())
+    const reads = authorizer.fetched.filter((url) => url === JWKS_URI).length
+    for (let i = 0; i < 5; i += 1) await authorizer.call(rotatedToken()).catch(() => undefined)
+    expect(authorizer.fetched.filter((url) => url === JWKS_URI)).toHaveLength(reads)
   })
 
   // contract: S16
@@ -336,7 +365,17 @@ describe('what an allow covers', () => {
   it('carries no usage plan key when the token has none', async () => {
     const authorizer = startAuthorizer(keys)
     const allow = await authorizer.call(reader({ apiable_api_key: undefined }))
+    expect(effect(allow)).toBe('Allow')
     expect(allow).not.toHaveProperty('usageIdentifierKey')
+  })
+
+  it('refuses a token with no usage plan key when the customer requires one, and lets a keyed token through', async () => {
+    const authorizer = startAuthorizer(keys, { REQUIRE_USAGE_KEY: 'true' })
+    expect(effect(await authorizer.call(reader({ apiable_api_key: undefined })))).toBe('Deny')
+    expect(effect(await authorizer.call(reader({ apiable_api_key: '' }), 'GET', '/orders/2', '/orders/{proxy+}'))).toBe('Deny')
+    const keyed = await authorizer.call(reader())
+    expect(effect(keyed)).toBe('Allow')
+    expect(keyed).toHaveProperty('usageIdentifierKey')
   })
 
   it('denies a method and route the mapping does not name, even to a caller with every scope', async () => {

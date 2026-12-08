@@ -16,6 +16,9 @@ const DECISION_TIMEOUT_MS = 4000
 const MAX_REDIRECTS = 3
 // After a failed read of the issuer, the same answer is given without asking it again for this long.
 const FAILURE_HOLD_MS = 30_000
+// After the issuer's keys could not be read again, the last keys read are still trusted for this long, counted from
+// the first failed read. A token signed with another key is answered 500 meanwhile, never 401 and never Allow.
+const STALE_KEYS_MS = 3_600_000
 
 // The signature algorithms an issuer may use. Shared-secret algorithms and `none` are not among them.
 const ALGORITHMS = ['RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS512', 'ES256', 'ES384', 'ES512', 'EdDSA', 'Ed25519']
@@ -27,6 +30,7 @@ let requestId
 const log = (line) => console.log(JSON.stringify({ requestId, ...line }))
 
 // Seconds an answer is kept, the gateway's authorizer cache time as well; 0 keeps nothing.
+const REQUIRE_USAGE_KEY = process.env.REQUIRE_USAGE_KEY === 'true'
 const CACHE_SECONDS = Math.max(0, Number.parseInt(process.env.CACHE_TTL_SECONDS ?? '300', 10) || 0)
 const DECISION_CACHE_ENTRIES = 1000
 
@@ -62,19 +66,33 @@ const httpsGet = async (url) => {
 
 /**
  * The key set's fetch, so that the keys are read under the same rules as the discovery document. A failed read is
- * repeated as is, without a fetch, for FAILURE_HOLD_MS: an issuer that is down is not asked once per call.
+ * not repeated for FAILURE_HOLD_MS: an issuer that is down is not asked once per call. Meanwhile, and for up to
+ * STALE_KEYS_MS after the first failed read, the last keys read are served in its place.
  */
+let lastKeys
 let keysFailure
+let servingStaleKeys = false
+const staleKeysOrFault = () => {
+  if (lastKeys === undefined || Date.now() - keysFailure.since >= STALE_KEYS_MS) {
+    servingStaleKeys = false
+    throw keysFailure.error
+  }
+  servingStaleKeys = true
+  log({ fault: 'ours', dependency: 'issuer_keys', class: 'stale_keys', staleSeconds: Math.floor((Date.now() - keysFailure.since) / 1000) })
+  return new Response(lastKeys.slice())
+}
 const fetchKeys = async (url) => {
-  if (keysFailure !== undefined && Date.now() - keysFailure.at < FAILURE_HOLD_MS) throw keysFailure.error
+  if (keysFailure !== undefined && Date.now() - keysFailure.at < FAILURE_HOLD_MS) return staleKeysOrFault()
   try {
-    const response = new Response(await httpsGet(url))
+    const body = new Uint8Array(await httpsGet(url))
+    lastKeys = body
     keysFailure = undefined
-    return response
+    servingStaleKeys = false
+    return new Response(body.slice())
   } catch (error) {
     const fault = new OurFault('issuer_keys', { error: error.name === 'Error' ? error.message : error.name })
-    keysFailure = { at: Date.now(), error: fault }
-    throw fault
+    keysFailure = { at: Date.now(), since: keysFailure?.since ?? Date.now(), error: fault }
+    return staleKeysOrFault()
   }
 }
 
@@ -145,6 +163,10 @@ const verify = async (token) => {
     return payload
   } catch (error) {
     if (error instanceof OurFault) throw error
+    // While the issuer cannot be read, a key we do not hold may be a new one it published: that is ours, not the token's.
+    if (servingStaleKeys && error.code === 'ERR_JWKS_NO_MATCHING_KEY') {
+      throw new OurFault('issuer_keys', { class: 'stale_keys', error: error.code })
+    }
     const failure = verificationClass(error)
     if (failure === undefined) {
       throw new OurFault('issuer_keys', { error: typeof error.code === 'string' ? error.code : error.name })
@@ -261,7 +283,12 @@ const authorize = async (event) => {
   })
   if (result.decision !== 'ALLOW') return answer(principal, 'Deny', resource)
   const key = claims.apiable_api_key
-  return answer(principal, 'Allow', resource, typeof key === 'string' ? { usageIdentifierKey: key } : {})
+  if (typeof key !== 'string' || key === '') {
+    // Off by default: clients set up outside Apiable carry no key. On, a call is never let through unmetered.
+    if (REQUIRE_USAGE_KEY) return answer(principal, 'Deny', resource)
+    return answer(principal, 'Allow', resource)
+  }
+  return answer(principal, 'Allow', resource, { usageIdentifierKey: key })
 }
 
 export const handler = async (event) => {

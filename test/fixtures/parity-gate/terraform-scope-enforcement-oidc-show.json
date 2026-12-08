@@ -1,6 +1,9 @@
 {
   "format_version": "1.2",
   "variables": {
+    "cache_ttl_seconds": {
+      "value": 300
+    },
     "egress_cidr": {
       "value": "63.180.116.108/32"
     },
@@ -9,6 +12,9 @@
     },
     "issuer_url": {
       "value": "https://issuer.example.com/realms/demo"
+    },
+    "log_retention_days": {
+      "value": 90
     },
     "mapping": {
       "value": [
@@ -37,6 +43,9 @@
     "principal_claim": {
       "value": "client_id"
     },
+    "require_api_key": {
+      "value": false
+    },
     "rest_api_id": {
       "value": "cqo3riplm6"
     }
@@ -50,7 +59,7 @@
           "type": "aws_api_gateway_authorizer",
           "name": "authorizer",
           "values": {
-            "arn": "ei9j73rc",
+            "arn": "p2avbnuq",
             "authorizer_credentials": null,
             "authorizer_result_ttl_in_seconds": 300,
             "authorizer_uri": "arn:aws:apigateway:eu-central-1:lambda:path/2015-03-31/functions/arn:aws:lambda:eu-central-1:111111111111:function:authorizer/invocations",
@@ -64,6 +73,24 @@
           }
         },
         {
+          "address": "aws_cloudwatch_log_group.authorizer",
+          "mode": "managed",
+          "type": "aws_cloudwatch_log_group",
+          "name": "authorizer",
+          "values": {
+            "arn": "ylbw31ad",
+            "id": "vasy4ivm",
+            "kms_key_id": null,
+            "log_group_class": "dd8t6u4w",
+            "name": "/aws/lambda/apiable-scope-oidc-cqo3riplm6",
+            "name_prefix": "dgfnapzz",
+            "retention_in_days": 90,
+            "skip_destroy": null,
+            "tags": null,
+            "tags_all": {}
+          }
+        },
+        {
           "address": "aws_iam_role.authorizer",
           "mode": "managed",
           "type": "aws_iam_role",
@@ -71,22 +98,22 @@
           "values": {
             "arn": "arn:aws:iam::111111111111:role/authorizer",
             "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
-            "create_date": "93ukvewm",
+            "create_date": "fj1fj0qj",
             "description": null,
             "force_detach_policies": null,
-            "id": "r0y8lnx1",
+            "id": "m9g4hsom",
             "inline_policy": [],
             "managed_policy_arns": [],
             "max_session_duration": null,
             "name": "apiable-scope-oidc-cqo3riplm6",
-            "name_prefix": "a4ohkpuz",
+            "name_prefix": "nsuhpp1h",
             "path": null,
             "permissions_boundary": null,
             "tags": {
               "apiable:logical-id": "apiable-scope-enforcement-oidc-role"
             },
             "tags_all": {},
-            "unique_id": "nd2w4m0l"
+            "unique_id": "qmn7ot5s"
           }
         },
         {
@@ -95,11 +122,11 @@
           "type": "aws_iam_role_policy",
           "name": "decide",
           "values": {
-            "id": "uyyln361",
+            "id": "ah91xu2q",
             "name": "decide",
-            "name_prefix": "3exmnhx3",
+            "name_prefix": "hf9pp4gf",
             "policy": "{\"Statement\":[{\"Action\":\"verifiedpermissions:IsAuthorized\",\"Effect\":\"Allow\",\"Resource\":\"arn:aws:verifiedpermissions:eu-central-1:111111111111:policy-store/PSexample\"}],\"Version\":\"2012-10-17\"}",
-            "role": "r0y8lnx1"
+            "role": "m9g4hsom"
           }
         },
         {
@@ -108,9 +135,9 @@
           "type": "aws_iam_role_policy",
           "name": "existence_check",
           "values": {
-            "id": "w7cxvdk7",
+            "id": "we0f9tg1",
             "name": "apiable-scope-check-PSexample",
-            "name_prefix": "cfjwwwl0",
+            "name_prefix": "v4m9nml6",
             "policy": "{\"Statement\":[{\"Action\":\"verifiedpermissions:GetPolicyStore\",\"Condition\":{\"IpAddress\":{\"aws:SourceIp\":\"63.180.116.108/32\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:verifiedpermissions:eu-central-1:111111111111:policy-store/PSexample\"}],\"Version\":\"2012-10-17\"}",
             "role": "apiable-gateway-role"
           }
@@ -121,11 +148,11 @@
           "type": "aws_iam_role_policy",
           "name": "logs",
           "values": {
-            "id": "guw9ebha",
+            "id": "e9ccegwp",
             "name": "logs",
-            "name_prefix": "l5yuonx8",
+            "name_prefix": "6qq9zw2a",
             "policy": "{\"Statement\":[{\"Action\":[\"logs:CreateLogGroup\",\"logs:CreateLogStream\",\"logs:PutLogEvents\"],\"Effect\":\"Allow\",\"Resource\":\"arn:aws:logs:eu-central-1:111111111111:log-group:/aws/lambda/apiable-scope-oidc-cqo3riplm6:*\"}],\"Version\":\"2012-10-17\"}",
-            "role": "r0y8lnx1"
+            "role": "m9g4hsom"
           }
         },
         {
@@ -136,16 +163,18 @@
           "values": {
             "architectures": [],
             "arn": "arn:aws:lambda:eu-central-1:111111111111:function:authorizer",
-            "code_sha256": "9ue7f158",
+            "code_sha256": "o1rj1atd",
             "code_signing_config_arn": null,
             "dead_letter_config": [],
             "description": null,
             "environment": [
               {
                 "variables": {
+                  "CACHE_TTL_SECONDS": "300",
                   "ISSUER_URL": "https://issuer.example.com/realms/demo",
                   "POLICY_STORE_ID": "PSexample",
-                  "PRINCIPAL_CLAIM": "client_id"
+                  "PRINCIPAL_CLAIM": "client_id",
+                  "REQUIRE_USAGE_KEY": "false"
                 }
               }
             ],
@@ -153,19 +182,19 @@
             "file_system_config": [],
             "function_name": "apiable-scope-oidc-cqo3riplm6",
             "handler": "index.handler",
-            "id": "wrmcr00m",
+            "id": "69xs51bw",
             "image_config": [],
             "image_uri": null,
-            "invoke_arn": "aafbsfvb",
+            "invoke_arn": "41e4ss69",
             "kms_key_arn": null,
-            "last_modified": "tx9wrcwn",
+            "last_modified": "7emd1x8z",
             "layers": null,
             "logging_config": [],
             "memory_size": 256,
             "package_type": null,
             "publish": null,
-            "qualified_arn": "f8dw4h0w",
-            "qualified_invoke_arn": "5vnzwi0k",
+            "qualified_arn": "7itjo1ce",
+            "qualified_invoke_arn": "i897jicn",
             "replace_security_groups_on_destroy": null,
             "replacement_security_group_ids": null,
             "reserved_concurrent_executions": null,
@@ -174,8 +203,8 @@
             "s3_bucket": null,
             "s3_key": null,
             "s3_object_version": null,
-            "signing_job_arn": "35ek3e1j",
-            "signing_profile_version_arn": "2ckrb1m2",
+            "signing_job_arn": "ni73l8ad",
+            "signing_profile_version_arn": "ldx1iix8",
             "skip_destroy": null,
             "snap_start": [],
             "source_code_size": 0,
@@ -183,10 +212,10 @@
               "apiable:logical-id": "apiable-scope-enforcement-oidc-fn"
             },
             "tags_all": {},
-            "timeout": 15,
+            "timeout": 10,
             "timeouts": null,
             "tracing_config": [],
-            "version": "mx2kag0d",
+            "version": "dgczacrd",
             "vpc_config": []
           }
         },
@@ -200,14 +229,14 @@
             "event_source_token": null,
             "function_name": "apiable-scope-oidc-cqo3riplm6",
             "function_url_auth_type": null,
-            "id": "33538o7s",
+            "id": "vzv8xco4",
             "principal": "apigateway.amazonaws.com",
             "principal_org_id": null,
             "qualifier": null,
             "source_account": null,
             "source_arn": "arn:aws:execute-api:eu-central-1:111111111111:cqo3riplm6/authorizers/authorizer-id",
             "statement_id": "ApiGatewayInvoke",
-            "statement_id_prefix": "ysnmwhgv"
+            "statement_id_prefix": "hxb87pjr"
           }
         },
         {
@@ -216,7 +245,7 @@
           "type": "aws_verifiedpermissions_policy",
           "name": "scope",
           "values": {
-            "created_date": "ot2xf0vy",
+            "created_date": "m5ej1moa",
             "definition": [
               {
                 "static": [
@@ -228,8 +257,8 @@
                 "template_linked": []
               }
             ],
-            "id": "0tcx50ak",
-            "policy_id": "0mc9m6k4",
+            "id": "c94cbs8l",
+            "policy_id": "1hd310cw",
             "policy_store_id": "PSexample"
           }
         },
@@ -239,7 +268,7 @@
           "type": "aws_verifiedpermissions_policy",
           "name": "scope",
           "values": {
-            "created_date": "01rgkl5d",
+            "created_date": "a28fu12v",
             "definition": [
               {
                 "static": [
@@ -251,8 +280,8 @@
                 "template_linked": []
               }
             ],
-            "id": "c64ortpk",
-            "policy_id": "68vklihq",
+            "id": "mfgc2bg7",
+            "policy_id": "e9er11za",
             "policy_store_id": "PSexample"
           }
         },
@@ -262,7 +291,7 @@
           "type": "aws_verifiedpermissions_policy",
           "name": "scope",
           "values": {
-            "created_date": "9zr2zp11",
+            "created_date": "pcripzoy",
             "definition": [
               {
                 "static": [
@@ -274,8 +303,8 @@
                 "template_linked": []
               }
             ],
-            "id": "pooqeivi",
-            "policy_id": "n5526kvm",
+            "id": "52nfybdo",
+            "policy_id": "ikziq3up",
             "policy_store_id": "PSexample"
           }
         },
@@ -309,7 +338,7 @@
             "definition": {
               "value": "{\"ScopeEnforcement\":{\"actions\":{\"get /invoices/{id}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"invoices:read\"}]},\"get /orders/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"head /orders/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"invoices:read\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}},\"orders:read\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}},\"orders:write\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}},\"post /orders/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:write\"}]}},\"commonTypes\":{\"Context\":{\"attributes\":{\"scopes\":{\"element\":{\"type\":\"String\"},\"type\":\"Set\"}},\"type\":\"Record\"}},\"entityTypes\":{\"Api\":{},\"Client\":{}}}}"
             },
-            "id": "cdjknkru",
+            "id": "nw0560t7",
             "namespaces": [],
             "policy_store_id": "PSexample"
           }
@@ -385,7 +414,9 @@
           "provider_config_key": "aws",
           "expressions": {
             "authorizer_result_ttl_in_seconds": {
-              "constant_value": 300
+              "references": [
+                "var.cache_ttl_seconds"
+              ]
             },
             "authorizer_uri": {
               "references": [
@@ -408,6 +439,26 @@
             },
             "type": {
               "constant_value": "REQUEST"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_cloudwatch_log_group.authorizer",
+          "mode": "managed",
+          "type": "aws_cloudwatch_log_group",
+          "name": "authorizer",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "references": [
+                "var.rest_api_id"
+              ]
+            },
+            "retention_in_days": {
+              "references": [
+                "var.log_retention_days"
+              ]
             }
           },
           "schema_version": 0
@@ -528,7 +579,9 @@
                     "var.issuer_url",
                     "var.principal_claim",
                     "aws_verifiedpermissions_policy_store.this.id",
-                    "aws_verifiedpermissions_policy_store.this"
+                    "aws_verifiedpermissions_policy_store.this",
+                    "var.cache_ttl_seconds",
+                    "var.require_api_key"
                   ]
                 }
               }
@@ -571,13 +624,14 @@
               }
             },
             "timeout": {
-              "constant_value": 15
+              "constant_value": 10
             }
           },
           "schema_version": 0,
           "depends_on": [
             "aws_iam_role_policy.decide",
-            "aws_iam_role_policy.logs"
+            "aws_iam_role_policy.logs",
+            "aws_cloudwatch_log_group.authorizer"
           ]
         },
         {
@@ -746,6 +800,10 @@
         }
       ],
       "variables": {
+        "cache_ttl_seconds": {
+          "default": 300,
+          "description": "Seconds an answer is cached, by the gateway and inside the function; 0 caches nothing"
+        },
         "egress_cidr": {
           "default": "63.180.116.108/32",
           "description": "CIDR Apiable calls from; the grant on the gateway role is limited to it"
@@ -756,12 +814,20 @@
         "issuer_url": {
           "description": "OIDC issuer of the access tokens"
         },
+        "log_retention_days": {
+          "default": 90,
+          "description": "Days the authorizer's log is kept"
+        },
         "mapping": {
           "description": "Which scope each method and route needs. Scope names are used exactly as written."
         },
         "principal_claim": {
           "default": "client_id",
           "description": "Token claim that names the client"
+        },
+        "require_api_key": {
+          "default": false,
+          "description": "true refuses a token that has no apiable_api_key claim; false lets it through without a usage plan key"
         },
         "rest_api_id": {
           "description": "Id of the REST API the authorizer is added to"

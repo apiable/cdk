@@ -153,7 +153,7 @@ export const startAuthorizer = (keys: Keys, env: Record<string, string> = {}): A
   }) as unknown as typeof fetch
   jest.spyOn(console, 'log').mockImplementation((line: string) => void logged.push(line))
 
-  Object.assign(process.env, { ISSUER_URL: ISSUER, PRINCIPAL_CLAIM: 'client_id', POLICY_STORE_ID: 'PSexample', ...env })
+  Object.assign(process.env, { ISSUER_URL: ISSUER, PRINCIPAL_CLAIM: 'client_id', POLICY_STORE_ID: 'PSexample', REQUIRE_USAGE_KEY: 'false', CACHE_TTL_SECONDS: '300', ...env })
 
   let handler: (event: unknown) => Promise<any> = async () => undefined
   jest.isolateModules(() => {

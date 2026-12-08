@@ -80,9 +80,10 @@ describe('inputs', () => {
       'ApiableEgressCidr',
       'CacheTtlSeconds',
       'LogRetentionDays',
+      'RequireApiKey',
     ])
     const variables = [...read('terraform/apiable-scope-enforcement-oidc/variables.tf').matchAll(/^variable "(\w+)"/gm)].map((m) => m[1])
-    expect(variables).toEqual(['mapping', 'issuer_url', 'rest_api_id', 'principal_claim', 'gateway_role_name', 'egress_cidr', 'cache_ttl_seconds', 'log_retention_days'])
+    expect(variables).toEqual(['mapping', 'issuer_url', 'rest_api_id', 'principal_claim', 'gateway_role_name', 'egress_cidr', 'cache_ttl_seconds', 'log_retention_days', 'require_api_key'])
     expect(published().Parameters.PrincipalClaim.Default).toBe('client_id')
     expect(only(synth(), 'AWS::Lambda::Function').Properties.Environment.Variables.PRINCIPAL_CLAIM).toBe('client_id')
     expect(terraform().configuration.root_module.variables.principal_claim.default).toBe('client_id')
@@ -213,6 +214,16 @@ describe('what the stack creates', () => {
     expect(only(launch, 'AWS::Lambda::Function').Properties.Environment.Variables.CACHE_TTL_SECONDS).toEqual({ Ref: 'CacheTtlSeconds' })
   })
 
+  it('lets the customer require a usage plan key, off by default, in every channel', () => {
+    expect(only(synth(), 'AWS::Lambda::Function').Properties.Environment.Variables.REQUIRE_USAGE_KEY).toBe('false')
+    expect(only(synth({ requireApiKey: true }, 'require-key'), 'AWS::Lambda::Function').Properties.Environment.Variables.REQUIRE_USAGE_KEY).toBe('true')
+    const launch = published()
+    expect(launch.Parameters.RequireApiKey).toMatchObject({ Type: 'String', Default: 'false', AllowedValues: ['false', 'true'] })
+    expect(only(launch, 'AWS::Lambda::Function').Properties.Environment.Variables.REQUIRE_USAGE_KEY).toEqual({ Ref: 'RequireApiKey' })
+    expect(read('terraform/apiable-scope-enforcement-oidc/variables.tf')).toMatch(/variable "require_api_key" \{[^}]*type\s*=\s*bool[^}]*default\s*=\s*false/)
+    expect(read('terraform/apiable-scope-enforcement-oidc/main.tf')).toMatch(/REQUIRE_USAGE_KEY\s*=\s*tostring\(var\.require_api_key\)/)
+  })
+
   it("keeps the function's log for a set time and removes it with the stack", () => {
     const group = only(synth(), 'AWS::Logs::LogGroup')
     expect(group.Properties.RetentionInDays).toBe(90)
@@ -288,7 +299,13 @@ const resolve = (value: any): any => {
     return known[value.Ref] ?? value.Ref
   }
   if (value['Fn::Join'] !== undefined) return resolve(value['Fn::Join'][1]).join(value['Fn::Join'][0])
-  if (value['Fn::GetAtt'] !== undefined) return value['Fn::GetAtt'][1] === 'Arn' && value['Fn::GetAtt'][0] === 'PolicyStore' ? STORE : value['Fn::GetAtt'].join('.')
+  if (value['Fn::GetAtt'] !== undefined) {
+    const [logical, attribute] = value['Fn::GetAtt']
+    if (attribute === 'Arn' && logical === 'PolicyStore') return STORE
+    // A log group's ARN, as CloudFormation gives it, ends in `:*`.
+    if (attribute === 'Arn' && logical === 'AuthorizerLogGroup') return LOGS
+    return value['Fn::GetAtt'].join('.')
+  }
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, resolve(child)]))
 }
 

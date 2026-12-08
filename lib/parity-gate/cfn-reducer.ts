@@ -624,7 +624,9 @@ export const reduceCloudFormation = (
 
   const parameters: Record<string, string> = {}
   for (const [name, spec] of Object.entries(asRecord(root.Parameters))) {
-    const def = asString(asRecord(spec).Default)
+    // A Number parameter's default may be written as a number.
+    const declared = asRecord(spec).Default
+    const def = typeof declared === 'number' ? String(declared) : asString(declared)
     if (def !== undefined) parameters[name] = def
   }
   // The declared pool id is a deploy-time input with no default; it reduces to the shared token, as the

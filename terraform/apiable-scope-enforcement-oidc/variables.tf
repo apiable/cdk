@@ -120,3 +120,9 @@ variable "log_retention_days" {
     error_message = "log_retention_days must be one of 7, 14, 30, 60, 90, 180, 365, 731, 1827 or 3653."
   }
 }
+
+variable "require_api_key" {
+  description = "true refuses a token that has no apiable_api_key claim; false lets it through without a usage plan key"
+  type        = bool
+  default     = false
+}

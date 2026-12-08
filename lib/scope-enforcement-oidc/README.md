@@ -19,6 +19,7 @@ CloudFormation template, and the Terraform module `terraform/apiable-scope-enfor
 | Address Apiable calls from | `egressCidr` | `ApiableEgressCidr` | `egress_cidr` |
 | Seconds an answer is cached, 0 to 3600, default 300 | `cacheTtlSeconds` | `CacheTtlSeconds` | `cache_ttl_seconds` |
 | Days the authorizer's log is kept, default 90 | `logRetentionDays` | `LogRetentionDays` | `log_retention_days` |
+| Refuse a token with no `apiable_api_key`, default off | `requireApiKey` | `RequireApiKey` | `require_api_key` |
 
 A mapping is a list of `{ method, path, scope }`, for example `GET /orders/{proxy+}` needs `orders:read`. Methods are
 named one by one (`ANY` is refused). Scope names are used exactly as you write them; they may hold any printable
@@ -76,12 +77,18 @@ it is attached to this authorizer and the API is deployed to its stage, so run t
 - `403` for a verified token without the needed scope, without the principal claim, or on a method and route the
   mapping does not name.
 - `500` when the issuer or Verified Permissions cannot be reached. Never `401`, never allowed.
-- The usage plan key is the token's `apiable_api_key` claim.
+- The usage plan key is the token's `apiable_api_key` claim. A token without one is let through with no usage plan
+  key, so a method that requires an API key answers `403` and one that does not is called unmetered. Turn on
+  `RequireApiKey` to refuse such a token in the authorizer (`403`) whatever the method's settings. It is off by default
+  because clients set up outside Apiable carry no key.
 
 The issuer's keys are kept for ten minutes, and fetched again sooner (at most once in 30 seconds) when a token names a
-key that is not among them. A call that needs a fetch which fails is answered `500`. After a failed read of the
-discovery document or the keys, the same `500` is given for 30 seconds without asking the issuer again, so an issuer
-that is down is not called once per request.
+key that is not among them. The issuer is asked at most once in 30 seconds after a read fails, so an issuer that is
+down is not called once per request. If the keys cannot be read again, the last keys read are still trusted for up to
+one hour from the first failed read, and each use is logged as `stale_keys`. Meanwhile a token signed with a key that
+is not among them is answered `500`, and after the hour every call that needs the keys is. A key the issuer withdraws
+during an outage is therefore trusted for up to that hour more. If the first read of the discovery document or the keys
+fails, the call is answered `500`.
 
 Scopes are read from `scope`, or from `scp` when there is no `scope`: a space-separated string or an array of strings.
 

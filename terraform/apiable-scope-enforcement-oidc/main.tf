@@ -165,6 +165,7 @@ resource "aws_lambda_function" "authorizer" {
       PRINCIPAL_CLAIM   = var.principal_claim
       POLICY_STORE_ID   = aws_verifiedpermissions_policy_store.this.id
       CACHE_TTL_SECONDS = tostring(var.cache_ttl_seconds)
+      REQUIRE_USAGE_KEY = tostring(var.require_api_key)
     }
   }
 

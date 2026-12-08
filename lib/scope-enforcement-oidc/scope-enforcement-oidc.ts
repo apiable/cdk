@@ -58,6 +58,8 @@ export interface ScopeEnforcementOidcProps {
   readonly cacheTtlSeconds?: number
   /** Days the function's log is kept; one of CloudWatch's retention periods. Defaults to 90. */
   readonly logRetentionDays?: number
+  /** Refuse (403) a verified, allowed token that has no `apiable_api_key` claim. Defaults to false. */
+  readonly requireApiKey?: boolean
 }
 
 /** What the resources are built from, once the two ways of stating the rules are told apart. */
@@ -72,6 +74,8 @@ interface StackInputs {
   readonly egressCidr: string
   readonly cacheTtlSeconds: number | string
   readonly logRetentionDays: number | string
+  /** 'true' or 'false', or the launch parameter's value. */
+  readonly requireApiKey: string
 }
 
 const staticPolicy = (statement: unknown): Record<string, unknown> => ({
@@ -177,16 +181,16 @@ const buildResources = (scope: Construct, inputs: StackInputs) => {
     Action: 'verifiedpermissions:IsAuthorized',
     Resource: storeArn,
   })
-  const logs = rolePolicy('AuthorizerLogsPolicy', 'logs', {
-    Effect: 'Allow',
-    Action: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
-    Resource: `arn:aws:logs:${region}:${account}:log-group:/aws/lambda/${functionName}:*`,
-  })
-
   // Created by the stack, so its retention is set and it goes with the stack.
   const logGroup = resource('AuthorizerLogGroup', 'AWS::Logs::LogGroup', {
     LogGroupName: `/aws/lambda/${functionName}`,
     RetentionInDays: inputs.logRetentionDays,
+  })
+  const logs = rolePolicy('AuthorizerLogsPolicy', 'logs', {
+    Effect: 'Allow',
+    Action: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
+    // The group's ARN ends in `:*`, so it covers the group's streams.
+    Resource: logGroup.getAtt('Arn').toString(),
   })
 
   const fn = resource('AuthorizerFunction', 'AWS::Lambda::Function', {
@@ -204,6 +208,7 @@ const buildResources = (scope: Construct, inputs: StackInputs) => {
         PRINCIPAL_CLAIM: inputs.principalClaim,
         POLICY_STORE_ID: storeId,
         CACHE_TTL_SECONDS: String(inputs.cacheTtlSeconds),
+        REQUIRE_USAGE_KEY: inputs.requireApiKey,
       },
     },
     Tags: tags(FUNCTION_LOGICAL_ID_TAG),
@@ -300,6 +305,7 @@ export class ScopeEnforcementOidc extends Construct {
       egressCidr,
       cacheTtlSeconds,
       logRetentionDays,
+      requireApiKey: String(props.requireApiKey ?? false),
     })
     this.policyStoreId = created.policyStoreId
     this.policyStoreArn = created.policyStoreArn
@@ -380,6 +386,13 @@ export class ScopeEnforcementOidcStack extends cdk.Stack {
       description: "Days the authorizer's log is kept",
     })
 
+    const requireApiKey = parameter('RequireApiKey', {
+      type: 'String',
+      default: 'false',
+      allowedValues: ['false', 'true'],
+      description: 'true refuses a token that has no apiable_api_key claim; false lets it through without a usage plan key',
+    })
+
     buildResources(this, {
       schema: schema.valueAsString,
       scopes: { parameter: SCOPE_LIST_PARAMETER },
@@ -390,6 +403,7 @@ export class ScopeEnforcementOidcStack extends cdk.Stack {
       egressCidr: egress.valueAsString,
       cacheTtlSeconds: cacheTtl.valueAsString,
       logRetentionDays: retention.valueAsString,
+      requireApiKey: requireApiKey.valueAsString,
     })
   }
 }
