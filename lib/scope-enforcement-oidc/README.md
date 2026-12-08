@@ -17,6 +17,8 @@ CloudFormation template, and the Terraform module `terraform/apiable-scope-enfor
 | Claim naming the client, default `client_id` | `principalClaim` | `PrincipalClaim` | `principal_claim` |
 | Name (not ARN) of your Apiable gateway role | `gatewayRoleName` | `GatewayRoleName` | `gateway_role_name` |
 | Address Apiable calls from | `egressCidr` | `ApiableEgressCidr` | `egress_cidr` |
+| Seconds an answer is cached, 0 to 3600, default 300 | `cacheTtlSeconds` | `CacheTtlSeconds` | `cache_ttl_seconds` |
+| Days the authorizer's log is kept, default 90 | `logRetentionDays` | `LogRetentionDays` | `log_retention_days` |
 
 A mapping is a list of `{ method, path, scope }`, for example `GET /orders/{proxy+}` needs `orders:read`. Methods are
 named one by one (`ANY` is refused). Scope names are used exactly as you write them; they may hold any printable
@@ -77,26 +79,47 @@ it is attached to this authorizer and the API is deployed to its stage, so run t
 - The usage plan key is the token's `apiable_api_key` claim.
 
 The issuer's keys are kept for ten minutes, and fetched again sooner (at most once in 30 seconds) when a token names a
-key that is not among them. A call that needs a fetch which fails is answered `500`.
+key that is not among them. A call that needs a fetch which fails is answered `500`. After a failed read of the
+discovery document or the keys, the same `500` is given for 30 seconds without asking the issuer again, so an issuer
+that is down is not called once per request.
 
 Scopes are read from `scope`, or from `scp` when there is no `scope`: a space-separated string or an array of strings.
 
-The authorizer logs the client id, the action, the decision, the determining policies and the decision time. It never
-logs a token, other claims, scopes or API keys.
+The authorizer logs the gateway's request id, the client id, the action, the decision, the determining policies and the
+decision time. It never logs a token, other claims, scopes or API keys. Its log group is created by the stack, kept for
+`LogRetentionDays`, and deleted with the stack.
 
 ## Caching and revocation
 
-Answers are cached for 300 seconds per token, method and route. A token already let through on a method and route keeps
-being let through there for up to 300 seconds after it expires, and a change to the rules takes effect within 300
-seconds. An allow never covers another method or route. The authorizer does not ask the issuer whether a token was
+By default answers are cached for 300 seconds per token, method and route. A token already let through on a method and
+route keeps being let through there for up to 300 seconds after it expires, and a change to the rules takes effect within
+300 seconds. An allow never covers another method or route. The authorizer does not ask the issuer whether a token was
 revoked, so withdrawing a token, a scope or a client at the issuer reaches tokens already issued only when they expire,
-plus up to 300 seconds. If you need a faster cut-off, issue shorter-lived tokens.
+plus up to 300 seconds. If you need a faster cut-off, issue shorter-lived tokens, or lower the cache time: it can be
+anything from 0 (nothing cached) to 3600 seconds, and every figure above becomes that time.
+
+Inside the function, Verified Permissions' answer is also kept for the cache time, by action and set of scopes: two
+tokens with the same scopes on the same method and route need one question, which keeps its cost down. The rules this
+template writes depend on nothing else. If you add a rule of your own that names a client, set the cache time to 0.
+
+## Trust assumptions
+
+- **Your issuer decides who gets in.** The authorizer accepts any token that your issuer's published keys verify, whose
+  `iss` is `IssuerUrl` and that has not expired. Whoever can sign tokens for that issuer, or change what its discovery
+  document and keys say (its server, its DNS, its TLS certificate), can call your API with any scope. Use an issuer you
+  control, at an address that cannot be taken over.
+- **The usage plan key is taken from the token.** The authorizer passes the `apiable_api_key` claim to API Gateway as
+  the key the call is counted against. It does not check that the key belongs to the client. Configure your issuer to
+  set that claim only from Apiable's subscription for that client, and never from anything the client sends.
+- **There is no audience check**, by design: each subscription has its own client, so their ids cannot be listed in
+  advance. A token your issuer signed for another API of yours is accepted here if it carries a mapped scope, so keep
+  scope names distinct across APIs.
 
 ## Latency
 
 Measured on 2026-12-08 in eu-central-1, through a deployed gateway, with the function at 256 MB on Node.js 22:
 
-- A cached answer costs nothing: the function is not called for 300 seconds per token, method and route.
+- A cached answer costs nothing: at the default, the function is not called for 300 seconds per token, method and route.
 - An uncached call to a warm function adds about 30 ms at the median, seen from the client (78 ms against 47 ms for the
   same call answered from the cache). The function itself takes 3 ms at the median and 35 ms at the 90th percentile.
 - Verifying a token takes about 1 ms once the issuer's keys are held. A decision from Verified Permissions takes 13 ms at

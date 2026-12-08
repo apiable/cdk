@@ -98,3 +98,25 @@ variable "egress_cidr" {
     error_message = "egress_cidr must be one IPv4 CIDR block, for example 203.0.113.4/32."
   }
 }
+
+variable "cache_ttl_seconds" {
+  description = "Seconds an answer is cached, by the gateway and inside the function; 0 caches nothing"
+  type        = number
+  default     = 300
+
+  validation {
+    condition     = var.cache_ttl_seconds >= 0 && var.cache_ttl_seconds <= 3600 && floor(var.cache_ttl_seconds) == var.cache_ttl_seconds
+    error_message = "cache_ttl_seconds must be a whole number from 0 to 3600."
+  }
+}
+
+variable "log_retention_days" {
+  description = "Days the authorizer's log is kept"
+  type        = number
+  default     = 90
+
+  validation {
+    condition     = contains([7, 14, 30, 60, 90, 180, 365, 731, 1827, 3653], var.log_retention_days)
+    error_message = "log_retention_days must be one of 7, 14, 30, 60, 90, 180, 365, 731, 1827 or 3653."
+  }
+}

@@ -51,7 +51,7 @@ describe("the issuer's keys come from its discovery document", () => {
     ['names no keys', { body: JSON.stringify({ issuer: ISSUER }) }, 'no_jwks_uri'],
     ['names keys at an insecure address', { body: JSON.stringify({ issuer: ISSUER, jwks_uri: 'http://issuer.example.com/keys' }) }, 'no_jwks_uri'],
     ['redirects to an insecure address', { status: 302, location: 'http://issuer.example.com/discovery' }, 'unreachable'],
-  ])('refuses every call as our error when the discovery document %s, and tries again next time', async (_name, served, reason) => {
+  ])('refuses every call as our error when the discovery document %s, and tries again 30 seconds later', async (_name, served, reason) => {
     const authorizer = startAuthorizer(keys)
     authorizer.served[DISCOVERY] = served
     await expect(authorizer.call(reader())).rejects.toThrow(ourError)
@@ -59,6 +59,10 @@ describe("the issuer's keys come from its discovery document", () => {
     expect(authorizer.decisions).toHaveLength(0)
 
     Object.assign(authorizer.served, issuerDocuments(keys))
+    const reads = authorizer.fetched.length
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.fetched).toHaveLength(reads)
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000)
     expect(effect(await authorizer.call(reader()))).toBe('Allow')
   })
 
@@ -184,7 +188,7 @@ describe('a token that fails verification', () => {
   ])('answers 401 to %s, logs only its class, and asks for no decision', async (_name, token, failure) => {
     const authorizer = startAuthorizer(keys)
     await expect(authorizer.call(token)).rejects.toThrow(unauthenticated)
-    expect(authorizer.lines()).toEqual([{ class: failure }])
+    expect(authorizer.lines()).toEqual([{ requestId: expect.any(String), class: failure }])
     expect(authorizer.decisions).toHaveLength(0)
     expect(authorizer.fetched.every((url) => url === DISCOVERY || url === JWKS_URI)).toBe(true)
   })
@@ -204,7 +208,7 @@ describe('a token that fails verification', () => {
     const authorizer = startAuthorizer(keys)
     authorizer.served[JWKS_URI] = publishedKeys(keys, keyPair('key-2'))
     await expect(authorizer.call(rs256(forger, everyScope, { kid: undefined }))).rejects.toThrow(unauthenticated)
-    expect(authorizer.lines()).toEqual([{ class: 'unknown_key' }])
+    expect(authorizer.lines()).toEqual([{ requestId: expect.any(String), class: 'unknown_key' }])
     expect(authorizer.decisions).toHaveLength(0)
   })
 
@@ -240,7 +244,7 @@ describe('when a dependency fails', () => {
       const authorizer = startAuthorizer(keys)
       authorizer.decisionError = name
       await expect(authorizer.call(reader())).rejects.toThrow(ourError)
-      expect(authorizer.lines()).toEqual([{ fault: 'ours', dependency: 'verified_permissions', error: name }])
+      expect(authorizer.lines()).toEqual([{ requestId: expect.any(String), fault: 'ours', dependency: 'verified_permissions', error: name }])
     },
   )
 })
@@ -279,11 +283,15 @@ describe("the issuer's keys over the life of a container", () => {
   })
 
   // contract: S16
-  it('reads the keys again after a read that failed', async () => {
+  it('reads the keys again 30 seconds after a read that failed, and not before', async () => {
     const authorizer = startAuthorizer(keys)
     delete authorizer.served[JWKS_URI]
     await expect(authorizer.call(reader())).rejects.toThrow(ourError)
     authorizer.served[JWKS_URI] = publishedKeys(keys)
+    const reads = authorizer.fetched.length
+    await expect(authorizer.call(reader())).rejects.toThrow(ourError)
+    expect(authorizer.fetched).toHaveLength(reads)
+    after(31)
     expect(effect(await authorizer.call(reader()))).toBe('Allow')
   })
 
@@ -339,6 +347,43 @@ describe('what an allow covers', () => {
   })
 })
 
+describe("Verified Permissions' answers within a container", () => {
+  it('asks once for an action and scope set, whichever client and token ask again', async () => {
+    const authorizer = startAuthorizer(keys)
+    await authorizer.call(reader())
+    const again = await authorizer.call(reader({ client_id: 'client-2', scope: 'orders:read orders:read' }))
+    expect(effect(again)).toBe('Allow')
+    expect(again.principalId).toBe('client-2')
+    expect(authorizer.decisions).toHaveLength(1)
+    expect(authorizer.lines()[1]).toMatchObject({ clientId: 'client-2', decision: 'ALLOW', cached: true })
+  })
+
+  it('asks again for another action or another scope set', async () => {
+    const authorizer = startAuthorizer(keys)
+    await authorizer.call(reader())
+    expect(effect(await authorizer.call(reader(), 'POST'))).toBe('Deny')
+    expect(effect(await authorizer.call(reader({ scope: 'orders:read orders:write' }), 'POST'))).toBe('Allow')
+    expect(authorizer.decisions).toHaveLength(3)
+  })
+
+  it('keeps no answer when the cache time is 0', async () => {
+    const authorizer = startAuthorizer(keys, { CACHE_TTL_SECONDS: '0' })
+    await authorizer.call(reader())
+    await authorizer.call(reader())
+    expect(authorizer.decisions).toHaveLength(2)
+  })
+
+  it('asks again once the cache time has passed', async () => {
+    const authorizer = startAuthorizer(keys, { CACHE_TTL_SECONDS: '60' })
+    const start = Date.now()
+    jest.spyOn(Date, 'now').mockReturnValue(start)
+    await authorizer.call(reader())
+    jest.spyOn(Date, 'now').mockReturnValue(start + 61_000)
+    await authorizer.call(reader())
+    expect(authorizer.decisions).toHaveLength(2)
+  })
+})
+
 describe('what is logged', () => {
   const secretFree = (lines: Record<string, any>[], token: string) => {
     const text = JSON.stringify(lines)
@@ -356,6 +401,7 @@ describe('what is logged', () => {
     await authorizer.call(token, 'OPTIONS')
     const [allow, deny, unmapped] = authorizer.lines()
     expect(allow).toEqual({
+      requestId: 'request-1',
       clientId: 'client-1',
       action: 'post /orders/{proxy+}',
       decision: 'ALLOW',

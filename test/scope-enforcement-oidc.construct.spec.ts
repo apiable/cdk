@@ -78,9 +78,11 @@ describe('inputs', () => {
       'PrincipalClaim',
       'GatewayRoleName',
       'ApiableEgressCidr',
+      'CacheTtlSeconds',
+      'LogRetentionDays',
     ])
     const variables = [...read('terraform/apiable-scope-enforcement-oidc/variables.tf').matchAll(/^variable "(\w+)"/gm)].map((m) => m[1])
-    expect(variables).toEqual(['mapping', 'issuer_url', 'rest_api_id', 'principal_claim', 'gateway_role_name', 'egress_cidr'])
+    expect(variables).toEqual(['mapping', 'issuer_url', 'rest_api_id', 'principal_claim', 'gateway_role_name', 'egress_cidr', 'cache_ttl_seconds', 'log_retention_days'])
     expect(published().Parameters.PrincipalClaim.Default).toBe('client_id')
     expect(only(synth(), 'AWS::Lambda::Function').Properties.Environment.Variables.PRINCIPAL_CLAIM).toBe('client_id')
     expect(terraform().configuration.root_module.variables.principal_claim.default).toBe('client_id')
@@ -130,6 +132,12 @@ describe('inputs', () => {
     expect(launch()).toEqual([])
   })
 
+  it('the one-click template takes a cache time from 0 to 3600 seconds and a CloudWatch retention period', () => {
+    expect(launch({ CacheTtlSeconds: '0', LogRetentionDays: '365' })).toEqual([])
+    expect(launch({ CacheTtlSeconds: '3601' })).toEqual(['CacheTtlSeconds: above 3600'])
+    expect(launch({ LogRetentionDays: '45' })).toEqual([expect.stringContaining('LogRetentionDays: not one of')])
+  })
+
   // contract: S2, S3, S4
   it.each([
     ['an http issuer', { IssuerUrl: 'http://issuer.example.com' }, 'IssuerUrl'],
@@ -167,6 +175,7 @@ describe('what the stack creates', () => {
         'AWS::IAM::Role',
         'AWS::Lambda::Function',
         'AWS::Lambda::Permission',
+        'AWS::Logs::LogGroup',
         'AWS::VerifiedPermissions::Policy',
         'AWS::VerifiedPermissions::Policy',
         'AWS::VerifiedPermissions::Policy',
@@ -178,17 +187,37 @@ describe('what the stack creates', () => {
   // contract: S5
   it('keys the authorizer on credential, method and route, cached for 300 seconds, under its fixed name', () => {
     for (const template of [synth(), synth({ gatewayRoleName: 'another' }, 'another-stack'), published()]) {
+      const ttl = template.Parameters?.CacheTtlSeconds === undefined ? 300 : { Ref: 'CacheTtlSeconds' }
       expect(only(template, 'AWS::ApiGateway::Authorizer').Properties).toMatchObject({
         Name: 'apiable-scope-enforcement-oidc',
         Type: 'REQUEST',
         IdentitySource: 'method.request.header.Authorization,context.httpMethod,context.resourcePath',
-        AuthorizerResultTtlInSeconds: 300,
+        AuthorizerResultTtlInSeconds: ttl,
       })
       expect(only(template, 'AWS::Lambda::Function').Properties.Runtime).toBe('nodejs22.x')
       expect(template.Outputs.AuthorizerId.Description).toContain(AUTHORIZER_NAME)
     }
     const planned = terraform().planned_values.root_module.resources.find((r: any) => r.type === 'aws_api_gateway_authorizer')
     expect(planned.values.name).toBe(AUTHORIZER_NAME)
+  })
+
+  it('lets the provider set the cache time from 0 to 3600 seconds, for the gateway and the function alike', () => {
+    const template = synth({ cacheTtlSeconds: 0 })
+    expect(only(template, 'AWS::ApiGateway::Authorizer').Properties.AuthorizerResultTtlInSeconds).toBe(0)
+    expect(only(template, 'AWS::Lambda::Function').Properties.Environment.Variables.CACHE_TTL_SECONDS).toBe('0')
+    for (const [i, cacheTtlSeconds] of [-1, 3601, 1.5].entries()) {
+      expect(() => synth({ cacheTtlSeconds }, `ttl-${i}`)).toThrow('cacheTtlSeconds')
+    }
+    const launch = published()
+    expect(launch.Parameters.CacheTtlSeconds).toMatchObject({ Type: 'Number', Default: 300, MinValue: 0, MaxValue: 3600 })
+    expect(only(launch, 'AWS::Lambda::Function').Properties.Environment.Variables.CACHE_TTL_SECONDS).toEqual({ Ref: 'CacheTtlSeconds' })
+  })
+
+  it("keeps the function's log for a set time and removes it with the stack", () => {
+    const group = only(synth(), 'AWS::Logs::LogGroup')
+    expect(group.Properties.RetentionInDays).toBe(90)
+    expect(group.DeletionPolicy ?? 'Delete').toBe('Delete')
+    expect(() => synth({ logRetentionDays: 45 }, 'retention-45')).toThrow('logRetentionDays')
   })
 
   // contract: S5

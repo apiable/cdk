@@ -14,13 +14,21 @@ const NAMESPACE = 'ScopeEnforcement'
 const FETCH_TIMEOUT_MS = 3000
 const DECISION_TIMEOUT_MS = 4000
 const MAX_REDIRECTS = 3
+// After a failed read of the issuer, the same answer is given without asking it again for this long.
+const FAILURE_HOLD_MS = 30_000
 
 // The signature algorithms an issuer may use. Shared-secret algorithms and `none` are not among them.
 const ALGORITHMS = ['RS256', 'RS384', 'RS512', 'PS256', 'PS384', 'PS512', 'ES256', 'ES384', 'ES512', 'EdDSA', 'Ed25519']
 
 const avp = new VerifiedPermissionsClient({})
 
-const log = (line) => console.log(JSON.stringify(line))
+// API Gateway's id of the request being decided, on every line, so a line can be matched to the gateway's access log.
+let requestId
+const log = (line) => console.log(JSON.stringify({ requestId, ...line }))
+
+// Seconds an answer is kept, the gateway's authorizer cache time as well; 0 keeps nothing.
+const CACHE_SECONDS = Math.max(0, Number.parseInt(process.env.CACHE_TTL_SECONDS ?? '300', 10) || 0)
+const DECISION_CACHE_ENTRIES = 1000
 
 /** A fault of the issuer or of our own dependencies: answered 500 and logged as ours. */
 class OurFault extends Error {
@@ -52,12 +60,21 @@ const httpsGet = async (url) => {
   throw new Error('TooManyRedirects')
 }
 
-/** The key set's fetch, so that the keys are read under the same rules as the discovery document. */
+/**
+ * The key set's fetch, so that the keys are read under the same rules as the discovery document. A failed read is
+ * repeated as is, without a fetch, for FAILURE_HOLD_MS: an issuer that is down is not asked once per call.
+ */
+let keysFailure
 const fetchKeys = async (url) => {
+  if (keysFailure !== undefined && Date.now() - keysFailure.at < FAILURE_HOLD_MS) throw keysFailure.error
   try {
-    return new Response(await httpsGet(url))
+    const response = new Response(await httpsGet(url))
+    keysFailure = undefined
+    return response
   } catch (error) {
-    throw new OurFault('issuer_keys', { error: error.name === 'Error' ? error.message : error.name })
+    const fault = new OurFault('issuer_keys', { error: error.name === 'Error' ? error.message : error.name })
+    keysFailure = { at: Date.now(), error: fault }
+    throw fault
   }
 }
 
@@ -84,11 +101,16 @@ const discover = async () => {
   return { issuer, keySet: createRemoteJWKSet(new URL(document.jwks_uri), { [customFetch]: fetchKeys }) }
 }
 
-// Only a successful discovery is kept for the life of the container.
+// A successful discovery is kept for the life of the container; a failed one is repeated for FAILURE_HOLD_MS.
 let discovery
+let discoveryFailure
 const trustedIssuer = () => {
+  if (discoveryFailure !== undefined && Date.now() - discoveryFailure.at < FAILURE_HOLD_MS) {
+    return Promise.reject(discoveryFailure.error)
+  }
   discovery ??= discover().catch((error) => {
     discovery = undefined
+    discoveryFailure = { at: Date.now(), error }
     throw error
   })
   return discovery
@@ -159,7 +181,33 @@ const bearerToken = (headers) => {
     .trim()
 }
 
+// Verified Permissions' answers, by action and scope set. The rules this template writes depend on nothing else.
+const decisions = new Map()
+
+const cachedDecision = (key) => {
+  const held = decisions.get(key)
+  if (held === undefined) return undefined
+  if (Date.now() - held.at < CACHE_SECONDS * 1000) return held.result
+  decisions.delete(key)
+  return undefined
+}
+
+const keepDecision = (key, result) => {
+  if (CACHE_SECONDS === 0) return
+  if (decisions.size >= DECISION_CACHE_ENTRIES) decisions.delete(decisions.keys().next().value)
+  decisions.set(key, { at: Date.now(), result: { decision: result.decision, determiningPolicies: result.determiningPolicies } })
+}
+
 const decide = async (principal, action, apiId, scopes) => {
+  const key = `${action}|${[...new Set(scopes)].sort().join(' ')}`
+  const held = cachedDecision(key)
+  if (held !== undefined) return { ...held, cached: true }
+  const result = await askVerifiedPermissions(principal, action, apiId, scopes)
+  keepDecision(key, result)
+  return result
+}
+
+const askVerifiedPermissions = async (principal, action, apiId, scopes) => {
   try {
     return await avp.send(
       new IsAuthorizedCommand({
@@ -209,6 +257,7 @@ const authorize = async (event) => {
     determiningPolicies: (result.determiningPolicies ?? []).map((policy) => policy.policyId),
     avpMs: Date.now() - asked,
     verifyMs,
+    ...(result.cached ? { cached: true } : {}),
   })
   if (result.decision !== 'ALLOW') return answer(principal, 'Deny', resource)
   const key = claims.apiable_api_key
@@ -216,6 +265,7 @@ const authorize = async (event) => {
 }
 
 export const handler = async (event) => {
+  requestId = event?.requestContext?.requestId
   try {
     return await authorize(event)
   } catch (error) {

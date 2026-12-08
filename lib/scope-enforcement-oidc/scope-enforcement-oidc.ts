@@ -26,6 +26,10 @@ import { CONSTRUCT_NAME, DEFAULT_LAUNCHSTACK_BUCKET, launchStackCodeKey } from '
 export const AUTHORIZER_TYPE = 'REQUEST'
 export const AUTHORIZER_IDENTITY_SOURCES = 'method.request.header.Authorization,context.httpMethod,context.resourcePath'
 export const AUTHORIZER_TTL_SECONDS = 300
+export const MAX_AUTHORIZER_TTL_SECONDS = 3600
+export const LOG_RETENTION_DAYS = 90
+export const LOG_RETENTION_CHOICES = [7, 14, 30, 60, 90, 180, 365, 731, 1827, 3653]
+export const FUNCTION_TIMEOUT_SECONDS = 10
 
 export const STORE_LOGICAL_ID_TAG = 'apiable-scope-enforcement-oidc-store'
 export const ROLE_LOGICAL_ID_TAG = 'apiable-scope-enforcement-oidc-role'
@@ -50,6 +54,10 @@ export interface ScopeEnforcementOidcProps {
   readonly principalClaim?: string
   /** Address range the gateway role's grant is limited to; defaults to Apiable's published address. */
   readonly egressCidr?: string
+  /** Seconds an answer is cached, by the gateway and inside the function; 0 to 3600, 0 caches nothing. Defaults to 300. */
+  readonly cacheTtlSeconds?: number
+  /** Days the function's log is kept; one of CloudWatch's retention periods. Defaults to 90. */
+  readonly logRetentionDays?: number
 }
 
 /** What the resources are built from, once the two ways of stating the rules are told apart. */
@@ -62,6 +70,8 @@ interface StackInputs {
   readonly gatewayRoleName: string
   readonly principalClaim: string
   readonly egressCidr: string
+  readonly cacheTtlSeconds: number | string
+  readonly logRetentionDays: number | string
 }
 
 const staticPolicy = (statement: unknown): Record<string, unknown> => ({
@@ -173,6 +183,12 @@ const buildResources = (scope: Construct, inputs: StackInputs) => {
     Resource: `arn:aws:logs:${region}:${account}:log-group:/aws/lambda/${functionName}:*`,
   })
 
+  // Created by the stack, so its retention is set and it goes with the stack.
+  const logGroup = resource('AuthorizerLogGroup', 'AWS::Logs::LogGroup', {
+    LogGroupName: `/aws/lambda/${functionName}`,
+    RetentionInDays: inputs.logRetentionDays,
+  })
+
   const fn = resource('AuthorizerFunction', 'AWS::Lambda::Function', {
     FunctionName: functionName,
     Runtime: 'nodejs22.x',
@@ -180,22 +196,28 @@ const buildResources = (scope: Construct, inputs: StackInputs) => {
     Role: role.getAtt('Arn').toString(),
     // Too large to inline, so the code is fetched from the public, write-once launch-stack store.
     Code: { S3Bucket: DEFAULT_LAUNCHSTACK_BUCKET, S3Key: launchStackCodeKey(CONSTRUCT_VERSION) },
-    Timeout: 15,
+    Timeout: FUNCTION_TIMEOUT_SECONDS,
     MemorySize: 256,
     Environment: {
-      Variables: { ISSUER_URL: inputs.issuerUrl, PRINCIPAL_CLAIM: inputs.principalClaim, POLICY_STORE_ID: storeId },
+      Variables: {
+        ISSUER_URL: inputs.issuerUrl,
+        PRINCIPAL_CLAIM: inputs.principalClaim,
+        POLICY_STORE_ID: storeId,
+        CACHE_TTL_SECONDS: String(inputs.cacheTtlSeconds),
+      },
     },
     Tags: tags(FUNCTION_LOGICAL_ID_TAG),
   })
   fn.addDependency(decide)
   fn.addDependency(logs)
+  fn.addDependency(logGroup)
 
   const authorizer = resource('Authorizer', 'AWS::ApiGateway::Authorizer', {
     Name: AUTHORIZER_NAME,
     RestApiId: inputs.restApiId,
     Type: AUTHORIZER_TYPE,
     IdentitySource: AUTHORIZER_IDENTITY_SOURCES,
-    AuthorizerResultTtlInSeconds: AUTHORIZER_TTL_SECONDS,
+    AuthorizerResultTtlInSeconds: inputs.cacheTtlSeconds,
     AuthorizerUri: `arn:aws:apigateway:${region}:lambda:path/2015-03-31/functions/${fn.getAtt('Arn').toString()}/invocations`,
   })
   const authorizerId = authorizer.ref
@@ -258,6 +280,14 @@ export class ScopeEnforcementOidc extends Construct {
     }
     const principalClaim = props.principalClaim ?? DEFAULT_PRINCIPAL_CLAIM
     if (principalClaim === '') throw new Error('principalClaim must not be empty')
+    const cacheTtlSeconds = props.cacheTtlSeconds ?? AUTHORIZER_TTL_SECONDS
+    if (!Number.isInteger(cacheTtlSeconds) || cacheTtlSeconds < 0 || cacheTtlSeconds > MAX_AUTHORIZER_TTL_SECONDS) {
+      throw new Error(`cacheTtlSeconds must be a whole number from 0 to ${MAX_AUTHORIZER_TTL_SECONDS}`)
+    }
+    const logRetentionDays = props.logRetentionDays ?? LOG_RETENTION_DAYS
+    if (!LOG_RETENTION_CHOICES.includes(logRetentionDays)) {
+      throw new Error(`logRetentionDays must be one of ${LOG_RETENTION_CHOICES.join(', ')}`)
+    }
 
     const built = buildMapping(props.mapping)
     const created = buildResources(this, {
@@ -268,6 +298,8 @@ export class ScopeEnforcementOidc extends Construct {
       gatewayRoleName: props.gatewayRoleName,
       principalClaim,
       egressCidr,
+      cacheTtlSeconds,
+      logRetentionDays,
     })
     this.policyStoreId = created.policyStoreId
     this.policyStoreArn = created.policyStoreArn
@@ -333,6 +365,21 @@ export class ScopeEnforcementOidcStack extends cdk.Stack {
       constraintDescription: 'must be an IPv4 CIDR block, for example 203.0.113.4/32',
     })
 
+    const cacheTtl = parameter('CacheTtlSeconds', {
+      type: 'Number',
+      default: AUTHORIZER_TTL_SECONDS,
+      minValue: 0,
+      maxValue: MAX_AUTHORIZER_TTL_SECONDS,
+      description: 'Seconds an answer is cached, by the gateway and inside the function; 0 caches nothing',
+      constraintDescription: `CacheTtlSeconds must be from 0 to ${MAX_AUTHORIZER_TTL_SECONDS}`,
+    })
+    const retention = parameter('LogRetentionDays', {
+      type: 'Number',
+      default: LOG_RETENTION_DAYS,
+      allowedValues: LOG_RETENTION_CHOICES.map(String),
+      description: "Days the authorizer's log is kept",
+    })
+
     buildResources(this, {
       schema: schema.valueAsString,
       scopes: { parameter: SCOPE_LIST_PARAMETER },
@@ -341,6 +388,8 @@ export class ScopeEnforcementOidcStack extends cdk.Stack {
       gatewayRoleName: gatewayRoleName.valueAsString,
       principalClaim: principalClaim.valueAsString,
       egressCidr: egress.valueAsString,
+      cacheTtlSeconds: cacheTtl.valueAsString,
+      logRetentionDays: retention.valueAsString,
     })
   }
 }

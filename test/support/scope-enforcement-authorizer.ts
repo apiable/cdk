@@ -138,6 +138,7 @@ export const startAuthorizer = (keys: Keys, env: Record<string, string> = {}): A
   const decisions: DecisionInput[] = []
   const logged: string[] = []
   const state: { decisionError?: string } = {}
+  let requests = 0
 
   global.fetch = jest.fn(async (url: string) => {
     fetched.push(url)
@@ -189,7 +190,7 @@ export const startAuthorizer = (keys: Keys, env: Record<string, string> = {}): A
       return handler({
         methodArn: `${METHOD_ARN_BASE}/${method}${requestPath}`,
         headers: token === undefined ? {} : { Authorization: `Bearer ${token}` },
-        requestContext: { httpMethod: method, resourcePath, apiId: API_ID },
+        requestContext: { httpMethod: method, resourcePath, apiId: API_ID, requestId: `request-${++requests}` },
       })
     },
   }

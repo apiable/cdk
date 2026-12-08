@@ -99,6 +99,8 @@ jobs:
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
+          # Pinned so a new Terraform release cannot change a plan, a fixture or a validation between two runs.
+          terraform_version: 1.9.8
           terraform_wrapper: false
 
       # Every module synth archives is validated by the real engine first (validate needs only the

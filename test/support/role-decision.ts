@@ -180,7 +180,7 @@ export const refusedParameters = (template: unknown, parameters: Readonly<Record
   const refusals: string[] = []
   for (const [name, specUnknown] of Object.entries(asRecord(asRecord(template).Parameters))) {
     const spec = asRecord(specUnknown)
-    const value = parameters[name] ?? asString(spec.Default)
+    const value = parameters[name] ?? (typeof spec.Default === 'number' ? String(spec.Default) : asString(spec.Default))
     if (value === undefined) {
       refusals.push(`${name}: no value and no default`)
       continue
@@ -192,6 +192,14 @@ export const refusedParameters = (template: unknown, parameters: Readonly<Record
     const max = spec.MaxLength === undefined ? undefined : Number(spec.MaxLength)
     if (min !== undefined && value.length < min) refusals.push(`${name}: shorter than ${min}`)
     if (max !== undefined && value.length > max) refusals.push(`${name}: longer than ${max}`)
+    if (spec.Type === 'Number') {
+      const number = Number(value)
+      if (value.trim() === '' || Number.isNaN(number)) refusals.push(`${name}: not a number`)
+      if (spec.MinValue !== undefined && number < Number(spec.MinValue)) refusals.push(`${name}: below ${spec.MinValue}`)
+      if (spec.MaxValue !== undefined && number > Number(spec.MaxValue)) refusals.push(`${name}: above ${spec.MaxValue}`)
+    }
+    const allowed = Array.isArray(spec.AllowedValues) ? spec.AllowedValues.map(String) : undefined
+    if (allowed !== undefined && !allowed.includes(value)) refusals.push(`${name}: not one of ${allowed.join(', ')}`)
   }
   for (const name of Object.keys(parameters)) {
     if (!(name in asRecord(asRecord(template).Parameters))) refusals.push(`${name}: not a parameter of the template`)

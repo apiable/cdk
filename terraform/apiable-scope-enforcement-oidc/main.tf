@@ -135,6 +135,12 @@ resource "aws_iam_role_policy" "logs" {
   })
 }
 
+# Created here, so its retention is set and it goes with the module.
+resource "aws_cloudwatch_log_group" "authorizer" {
+  name              = "/aws/lambda/apiable-scope-oidc-${var.rest_api_id}"
+  retention_in_days = var.log_retention_days
+}
+
 # The whole lambda/ tree (handler and vendored jose): the runtime carries only the AWS SDK.
 data "archive_file" "authorizer" {
   type        = "zip"
@@ -147,7 +153,7 @@ resource "aws_lambda_function" "authorizer" {
   runtime       = "nodejs22.x"
   handler       = "index.handler"
   role          = aws_iam_role.authorizer.arn
-  timeout       = 15
+  timeout       = 10
   memory_size   = 256
 
   filename         = data.archive_file.authorizer.output_path
@@ -155,9 +161,10 @@ resource "aws_lambda_function" "authorizer" {
 
   environment {
     variables = {
-      ISSUER_URL      = var.issuer_url
-      PRINCIPAL_CLAIM = var.principal_claim
-      POLICY_STORE_ID = aws_verifiedpermissions_policy_store.this.id
+      ISSUER_URL        = var.issuer_url
+      PRINCIPAL_CLAIM   = var.principal_claim
+      POLICY_STORE_ID   = aws_verifiedpermissions_policy_store.this.id
+      CACHE_TTL_SECONDS = tostring(var.cache_ttl_seconds)
     }
   }
 
@@ -165,7 +172,7 @@ resource "aws_lambda_function" "authorizer" {
     "apiable:logical-id" = "apiable-scope-enforcement-oidc-fn"
   }
 
-  depends_on = [aws_iam_role_policy.decide, aws_iam_role_policy.logs]
+  depends_on = [aws_iam_role_policy.decide, aws_iam_role_policy.logs, aws_cloudwatch_log_group.authorizer]
 }
 
 # REQUEST authorizer: the cache is keyed on the token, the method and the route.
@@ -175,7 +182,7 @@ resource "aws_api_gateway_authorizer" "authorizer" {
   type                             = "REQUEST"
   identity_source                  = "method.request.header.Authorization,context.httpMethod,context.resourcePath"
   authorizer_uri                   = "arn:aws:apigateway:${data.aws_region.current.name}:lambda:path/2015-03-31/functions/${aws_lambda_function.authorizer.arn}/invocations"
-  authorizer_result_ttl_in_seconds = 300
+  authorizer_result_ttl_in_seconds = var.cache_ttl_seconds
 }
 
 # This authorizer of this API only: no other API can borrow the function.
