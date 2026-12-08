@@ -20,7 +20,9 @@ resource "aws_verifiedpermissions_policy_store" "this" {
   }
 }
 
-# One action per method and route, each a member of its scope's group action, with the scopes as shared context.
+# One action per method and route, each a member of its scope's group action, with the scopes as shared context. The
+# group actions carry the same appliesTo: Verified Permissions' strict validation refuses a rule on `action in` a group
+# whose own context has no scopes.
 resource "aws_verifiedpermissions_schema" "this" {
   policy_store_id = aws_verifiedpermissions_policy_store.this.id
 
@@ -28,7 +30,13 @@ resource "aws_verifiedpermissions_schema" "this" {
     value = jsonencode({
       ScopeEnforcement = {
         actions = merge(
-          { for scope in distinct([for e in var.mapping : e.scope]) : scope => {} },
+          { for scope in distinct([for e in var.mapping : e.scope]) : scope => {
+            appliesTo = {
+              context        = { type = "Context" }
+              principalTypes = ["Client"]
+              resourceTypes  = ["Api"]
+            }
+          } },
           { for e in var.mapping : "${lower(e.method)} ${e.path}" => {
             appliesTo = {
               context        = { type = "Context" }

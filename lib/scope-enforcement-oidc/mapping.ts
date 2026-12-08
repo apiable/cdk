@@ -91,13 +91,17 @@ const canonicalJson = (value: unknown): string => {
   return JSON.stringify(value).replace(/[<>&]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 
-/** One action per method and route, each a member of its scope's group action, with the scopes as shared context. */
+/**
+ * One action per method and route, each a member of its scope's group action, with the scopes as shared context. The
+ * group actions carry the same `appliesTo`: Verified Permissions' strict validation refuses a rule on `action in` a
+ * group whose own context has no `scopes`.
+ */
 export const buildMapping = (mapping: readonly MappingEntry[]): BuiltMapping => {
   assertMapping(mapping)
   const scopes = [...new Set(mapping.map((entry) => entry.scope))].sort()
   const appliesTo = { context: { type: 'Context' }, principalTypes: ['Client'], resourceTypes: ['Api'] }
   const actions: Record<string, unknown> = Object.create(null)
-  for (const scope of scopes) actions[scope] = {}
+  for (const scope of scopes) actions[scope] = { appliesTo }
   for (const { method, path, scope } of mapping) {
     actions[`${method.toLowerCase()} ${path}`] = { appliesTo, memberOf: [{ id: scope }] }
   }
