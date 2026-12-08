@@ -101,7 +101,7 @@ class ScopeLoop extends cdk.CfnElement {
 const methodInstructions = (restApiId: string): Record<string, { value: string; description: string }> => ({
   OpenApiSecurity: {
     description: 'OpenAPI settings for each method the authorizer guards',
-    value: `security: [{"${AUTHORIZER_NAME}": []}, {"api_key": []}] with the API property x-amazon-apigateway-api-key-source: AUTHORIZER`,
+    value: `security: [{"${AUTHORIZER_NAME}": [], "api_key": []}] with the API property x-amazon-apigateway-api-key-source: AUTHORIZER`,
   },
   ConsoleSteps: {
     description: 'Console steps for each method the authorizer guards',

@@ -353,7 +353,7 @@
         },
         "openapi_security": {
           "expression": {
-            "constant_value": "security: [{\"apiable-scope-enforcement-oidc\": []}, {\"api_key\": []}] with the API property x-amazon-apigateway-api-key-source: AUTHORIZER"
+            "constant_value": "security: [{\"apiable-scope-enforcement-oidc\": [], \"api_key\": []}] with the API property x-amazon-apigateway-api-key-source: AUTHORIZER"
           },
           "description": "OpenAPI settings for each method the authorizer guards"
         },

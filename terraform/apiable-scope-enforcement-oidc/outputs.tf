@@ -15,7 +15,7 @@ output "authorizer_id" {
 
 output "openapi_security" {
   description = "OpenAPI settings for each method the authorizer guards"
-  value       = "security: [{\"apiable-scope-enforcement-oidc\": []}, {\"api_key\": []}] with the API property x-amazon-apigateway-api-key-source: AUTHORIZER"
+  value       = "security: [{\"apiable-scope-enforcement-oidc\": [], \"api_key\": []}] with the API property x-amazon-apigateway-api-key-source: AUTHORIZER"
 }
 
 output "console_steps" {
