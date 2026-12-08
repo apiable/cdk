@@ -118,9 +118,12 @@ template writes depend on nothing else. If you add a rule of your own that names
 - **The usage plan key is taken from the token.** The authorizer passes the `apiable_api_key` claim to API Gateway as
   the key the call is counted against. It does not check that the key belongs to the client. Configure your issuer to
   set that claim only from Apiable's subscription for that client, and never from anything the client sends.
-- **There is no audience check**, by design: each subscription has its own client, so their ids cannot be listed in
-  advance. A token your issuer signed for another API of yours is accepted here if it carries a mapped scope, so keep
-  scope names distinct across APIs.
+- **There is no audience check**, because some supported issuers (Amazon Cognito) put no `aud` in access tokens. Any
+  client of your issuer that holds a mapped scope passes the authorizer, a client of another API on the same issuer
+  included. Keep scope names distinct across APIs, and either require an API key on every method or turn on
+  `RequireApiKey`, so that only a token carrying an Apiable subscription's key gets through.
+- **Check `IssuerUrl` before you launch.** A one-click link can arrive with its values filled in; an issuer you do not
+  control would let its owner call your API.
 
 ## Latency
 

@@ -372,6 +372,7 @@ describe('what an allow covers', () => {
   it('refuses a token with no usage plan key when the customer requires one, and lets a keyed token through', async () => {
     const authorizer = startAuthorizer(keys, { REQUIRE_USAGE_KEY: 'true' })
     expect(effect(await authorizer.call(reader({ apiable_api_key: undefined })))).toBe('Deny')
+    expect(authorizer.lines()).toContainEqual(expect.objectContaining({ decision: 'DENY', missing: 'apiable_api_key' }))
     expect(effect(await authorizer.call(reader({ apiable_api_key: '' }), 'GET', '/orders/2', '/orders/{proxy+}'))).toBe('Deny')
     const keyed = await authorizer.call(reader())
     expect(effect(keyed)).toBe('Allow')

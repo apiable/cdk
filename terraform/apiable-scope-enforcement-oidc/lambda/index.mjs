@@ -158,7 +158,10 @@ const verificationClass = (error) =>
 const verify = async (token) => {
   const { issuer, keySet } = await trustedIssuer()
   try {
-    // No audience check: each subscription has its own client, so their ids cannot be listed in advance.
+    // No audience check: some supported issuers (Amazon Cognito) put no `aud` in access tokens. So any client of this
+    // issuer that holds a mapped scope passes here, a client of another API on the same issuer included. Without
+    // `apiable_api_key` such a call carries no usage key: it is refused below when REQUIRE_USAGE_KEY is on, and
+    // otherwise only by a method that requires an API key.
     const { payload } = await jwtVerify(token, keySet, { issuer, algorithms: ALGORITHMS, requiredClaims: ['exp'] })
     return payload
   } catch (error) {
@@ -285,7 +288,10 @@ const authorize = async (event) => {
   const key = claims.apiable_api_key
   if (typeof key !== 'string' || key === '') {
     // Off by default: clients set up outside Apiable carry no key. On, a call is never let through unmetered.
-    if (REQUIRE_USAGE_KEY) return answer(principal, 'Deny', resource)
+    if (REQUIRE_USAGE_KEY) {
+      log({ clientId: principal, action, decision: 'DENY', missing: 'apiable_api_key' })
+      return answer(principal, 'Deny', resource)
+    }
     return answer(principal, 'Allow', resource)
   }
   return answer(principal, 'Allow', resource, { usageIdentifierKey: key })
