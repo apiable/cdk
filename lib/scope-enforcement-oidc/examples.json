@@ -1,0 +1,545 @@
+{
+  "version": "1.0.0",
+  "authorizerName": "apiable-scope-enforcement-oidc",
+  "refusals": [
+    {
+      "name": "empty-mapping",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": []
+      },
+      "message": "mapping: must have at least one entry"
+    },
+    {
+      "name": "repeated-method-and-route",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "orders:write"
+          }
+        ]
+      },
+      "message": "mapping entry \"GET /orders\": names the same method and route twice"
+    },
+    {
+      "name": "empty-scope",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": ""
+          }
+        ]
+      },
+      "message": "mapping entry \"GET /orders\": scope is empty"
+    },
+    {
+      "name": "scope-with-quotation-mark",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "a\")}||true;//"
+          }
+        ]
+      },
+      "message": "mapping entry \"GET /orders\": scope holds a character outside the safe set"
+    },
+    {
+      "name": "scope-with-backslash",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "orders\\read"
+          }
+        ]
+      },
+      "message": "mapping entry \"GET /orders\": scope holds a character outside the safe set"
+    },
+    {
+      "name": "scope-with-comma",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "orders:read,orders:write"
+          }
+        ]
+      },
+      "message": "mapping entry \"GET /orders\": scope holds a character outside the safe set"
+    },
+    {
+      "name": "scope-with-space",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "orders read"
+          }
+        ]
+      },
+      "message": "mapping entry \"GET /orders\": scope holds a character outside the safe set"
+    },
+    {
+      "name": "scope-with-newline",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "orders:read\n"
+          }
+        ]
+      },
+      "message": "mapping entry \"GET /orders\": scope holds a character outside the safe set"
+    },
+    {
+      "name": "scopes-with-one-policy-name",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "orders:read"
+          },
+          {
+            "method": "POST",
+            "path": "/orders",
+            "scope": "ordersread"
+          }
+        ]
+      },
+      "message": "mapping entry \"POST /orders\": scope gives the same policy name as another scope"
+    },
+    {
+      "name": "any-method",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "ANY",
+            "path": "/orders",
+            "scope": "orders:read"
+          }
+        ]
+      },
+      "message": "mapping entry \"ANY /orders\": method must be one of GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS"
+    },
+    {
+      "name": "route-without-leading-slash",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "orders",
+            "scope": "orders:read"
+          }
+        ]
+      },
+      "message": "mapping entry \"GET orders\": path must start with / and hold no space, quotation mark or backslash"
+    },
+    {
+      "name": "schema-over-the-cap",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders/section-00/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-01/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-02/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-03/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-04/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-05/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-06/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-07/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-08/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-09/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-10/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-11/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-12/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-13/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-14/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-15/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-16/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-17/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-18/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-19/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-20/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-21/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-22/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-23/{proxy+}",
+            "scope": "orders:read"
+          }
+        ]
+      },
+      "message": "mapping: the generated Cedar schema is over the 4 KB cap of the CedarSchema input"
+    },
+    {
+      "name": "http-issuer",
+      "input": {
+        "issuerUrl": "http://issuer.example.com",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "orders:read"
+          }
+        ]
+      },
+      "message": "issuer URL: must be an absolute https:// URL"
+    },
+    {
+      "name": "local-http-issuer",
+      "input": {
+        "issuerUrl": "http://localhost:8080/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "orders:read"
+          }
+        ]
+      },
+      "message": "issuer URL: must be an absolute https:// URL"
+    },
+    {
+      "name": "relative-issuer",
+      "input": {
+        "issuerUrl": "issuer.example.com",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "orders:read"
+          }
+        ]
+      },
+      "message": "issuer URL: must be an absolute https:// URL"
+    }
+  ],
+  "accepted": [
+    {
+      "name": "one-route",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders",
+            "scope": "orders:read"
+          }
+        ]
+      },
+      "launchValues": {
+        "CedarSchema": "{\"ScopeEnforcement\":{\"actions\":{\"get /orders\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"orders:read\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}}},\"commonTypes\":{\"Context\":{\"attributes\":{\"scopes\":{\"element\":{\"type\":\"String\"},\"type\":\"Set\"}},\"type\":\"Record\"}},\"entityTypes\":{\"Api\":{},\"Client\":{}}}}",
+        "ScopeList": "orders:read"
+      }
+    },
+    {
+      "name": "read-and-write-with-path-parameters",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "HEAD",
+            "path": "/orders/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "POST",
+            "path": "/orders/{proxy+}",
+            "scope": "orders:write"
+          },
+          {
+            "method": "PUT",
+            "path": "/orders/{proxy+}",
+            "scope": "orders:write"
+          },
+          {
+            "method": "DELETE",
+            "path": "/orders/{proxy+}",
+            "scope": "orders:write"
+          },
+          {
+            "method": "GET",
+            "path": "/invoices/{id}",
+            "scope": "invoices:read"
+          }
+        ]
+      },
+      "launchValues": {
+        "CedarSchema": "{\"ScopeEnforcement\":{\"actions\":{\"delete /orders/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:write\"}]},\"get /invoices/{id}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"invoices:read\"}]},\"get /orders/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"head /orders/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"invoices:read\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}},\"orders:read\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}},\"orders:write\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}},\"post /orders/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:write\"}]},\"put /orders/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:write\"}]}},\"commonTypes\":{\"Context\":{\"attributes\":{\"scopes\":{\"element\":{\"type\":\"String\"},\"type\":\"Set\"}},\"type\":\"Record\"}},\"entityTypes\":{\"Api\":{},\"Client\":{}}}}",
+        "ScopeList": "invoices:read,orders:read,orders:write"
+      }
+    },
+    {
+      "name": "safe-set-punctuation",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/",
+            "scope": "https://api.example.com/orders.read-all"
+          },
+          {
+            "method": "PATCH",
+            "path": "/a&b",
+            "scope": "x<y>&'${z}*"
+          }
+        ]
+      },
+      "launchValues": {
+        "CedarSchema": "{\"ScopeEnforcement\":{\"actions\":{\"get /\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"https://api.example.com/orders.read-all\"}]},\"https://api.example.com/orders.read-all\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}},\"patch /a\\u0026b\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"x\\u003cy\\u003e\\u0026'${z}*\"}]},\"x\\u003cy\\u003e\\u0026'${z}*\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}}},\"commonTypes\":{\"Context\":{\"attributes\":{\"scopes\":{\"element\":{\"type\":\"String\"},\"type\":\"Set\"}},\"type\":\"Record\"}},\"entityTypes\":{\"Api\":{},\"Client\":{}}}}",
+        "ScopeList": "https://api.example.com/orders.read-all,x<y>&'${z}*"
+      }
+    },
+    {
+      "name": "schema-just-under-the-cap",
+      "input": {
+        "issuerUrl": "https://issuer.example.com/realms/demo",
+        "mapping": [
+          {
+            "method": "GET",
+            "path": "/orders/section-00/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-01/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-02/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-03/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-04/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-05/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-06/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-07/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-08/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-09/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-10/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-11/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-12/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-13/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-14/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-15/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-16/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-17/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-18/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-19/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-20/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-21/{proxy+}",
+            "scope": "orders:read"
+          },
+          {
+            "method": "GET",
+            "path": "/orders/section-22/{proxy+}",
+            "scope": "orders:read"
+          }
+        ]
+      },
+      "launchValues": {
+        "CedarSchema": "{\"ScopeEnforcement\":{\"actions\":{\"get /orders/section-00/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-01/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-02/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-03/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-04/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-05/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-06/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-07/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-08/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-09/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-10/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-11/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-12/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-13/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-14/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-15/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-16/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-17/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-18/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-19/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-20/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-21/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"get /orders/section-22/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"orders:read\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}}},\"commonTypes\":{\"Context\":{\"attributes\":{\"scopes\":{\"element\":{\"type\":\"String\"},\"type\":\"Set\"}},\"type\":\"Record\"}},\"entityTypes\":{\"Api\":{},\"Client\":{}}}}",
+        "ScopeList": "orders:read"
+      }
+    }
+  ]
+}

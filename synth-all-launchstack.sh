@@ -20,6 +20,7 @@ CONSTRUCTS=(
   apiable-usagelogs-stream
   apiable-usagetokens-stream
   apiable-usage-events
+  apiable-scope-enforcement-oidc
 )
 
 for construct in "${CONSTRUCTS[@]}"; do

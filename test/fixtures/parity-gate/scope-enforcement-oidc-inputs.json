@@ -1,0 +1,11 @@
+{
+  "mapping": [
+    { "method": "GET", "path": "/orders/{proxy+}", "scope": "orders:read" },
+    { "method": "HEAD", "path": "/orders/{proxy+}", "scope": "orders:read" },
+    { "method": "POST", "path": "/orders/{proxy+}", "scope": "orders:write" },
+    { "method": "GET", "path": "/invoices/{id}", "scope": "invoices:read" }
+  ],
+  "issuer_url": "https://issuer.example.com/realms/demo",
+  "rest_api_id": "cqo3riplm6",
+  "gateway_role_name": "apiable-gateway-role"
+}

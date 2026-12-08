@@ -1,0 +1,3 @@
+# The parity gate's canonical model decides what the release check compares between the three channels. A change
+# to it can make the gate pass channels that differ, so it always needs a human review.
+/lib/parity-gate/canonical.ts @peterporttinen @allanknabeapiable

@@ -97,6 +97,26 @@ if [[ "${CONSTRUCT_NAME}" == "apiable-lambda-authorizer" ]]; then
   publish_destination authorizer.zip
 fi
 
+# The scope-enforcement authorizer is published as code the same way, and its mapping check is published with it:
+# the transpiled check and its examples, at the same write-once version as the template.
+if [[ "${CONSTRUCT_NAME}" == "apiable-scope-enforcement-oidc" ]]; then
+  CODE_SRC_DIR="lib/assets/lambdas/scope-enforcement-oidc"
+  CODE_ZIP="${OUT_DIR}/authorizer.zip"
+  find "${CODE_SRC_DIR}" -type f -print0 | write_deterministic_zip "${CODE_SRC_DIR}" "${CODE_ZIP}"
+  echo "zipped: ${CODE_ZIP} (deterministic, from ${CODE_SRC_DIR})"
+  publish_destination authorizer.zip
+
+  GENERATOR_DIR="${OUT_DIR}/generator"
+  rm -rf "${GENERATOR_DIR}"
+  npx tsc "${PKG_DIR}/mapping.ts" --outDir "${GENERATOR_DIR}" --target es2020 --module commonjs --declaration --strict
+  cp "${PKG_DIR}/examples.json" "${GENERATOR_DIR}/examples.json"
+  GENERATOR_ZIP="${OUT_DIR}/generator.zip"
+  find "${GENERATOR_DIR}" -type f -print0 | write_deterministic_zip "${GENERATOR_DIR}" "${GENERATOR_ZIP}"
+  rm -rf "${GENERATOR_DIR}"
+  echo "zipped: ${GENERATOR_ZIP} (the mapping check and its examples)"
+  publish_destination generator.zip
+fi
+
 # The Terraform channel ships the module as an archive at the same versioned address as the template:
 # Terraform and OpenTofu fetch a zip URL as a module source with no registry and no credentials, and
 # the version lives in the path rather than in a `version` argument an archive source cannot take.

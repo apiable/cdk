@@ -1,0 +1,838 @@
+{
+  "format_version": "1.2",
+  "variables": {
+    "cache_ttl_seconds": {
+      "value": 300
+    },
+    "egress_cidr": {
+      "value": "63.180.116.108/32"
+    },
+    "gateway_role_name": {
+      "value": "apiable-gateway-role"
+    },
+    "issuer_url": {
+      "value": "https://issuer.example.com/realms/demo"
+    },
+    "log_retention_days": {
+      "value": 90
+    },
+    "mapping": {
+      "value": [
+        {
+          "method": "GET",
+          "path": "/orders/{proxy+}",
+          "scope": "orders:read"
+        },
+        {
+          "method": "HEAD",
+          "path": "/orders/{proxy+}",
+          "scope": "orders:read"
+        },
+        {
+          "method": "POST",
+          "path": "/orders/{proxy+}",
+          "scope": "orders:write"
+        },
+        {
+          "method": "GET",
+          "path": "/invoices/{id}",
+          "scope": "invoices:read"
+        }
+      ]
+    },
+    "principal_claim": {
+      "value": "client_id"
+    },
+    "require_api_key": {
+      "value": false
+    },
+    "rest_api_id": {
+      "value": "cqo3riplm6"
+    }
+  },
+  "planned_values": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_api_gateway_authorizer.authorizer",
+          "mode": "managed",
+          "type": "aws_api_gateway_authorizer",
+          "name": "authorizer",
+          "values": {
+            "arn": "p2avbnuq",
+            "authorizer_credentials": null,
+            "authorizer_result_ttl_in_seconds": 300,
+            "authorizer_uri": "arn:aws:apigateway:eu-central-1:lambda:path/2015-03-31/functions/arn:aws:lambda:eu-central-1:111111111111:function:authorizer/invocations",
+            "id": "authorizer-id",
+            "identity_source": "method.request.header.Authorization,context.httpMethod,context.resourcePath",
+            "identity_validation_expression": null,
+            "name": "apiable-scope-enforcement-oidc",
+            "provider_arns": null,
+            "rest_api_id": "cqo3riplm6",
+            "type": "REQUEST"
+          }
+        },
+        {
+          "address": "aws_cloudwatch_log_group.authorizer",
+          "mode": "managed",
+          "type": "aws_cloudwatch_log_group",
+          "name": "authorizer",
+          "values": {
+            "arn": "ylbw31ad",
+            "id": "vasy4ivm",
+            "kms_key_id": null,
+            "log_group_class": "dd8t6u4w",
+            "name": "/aws/lambda/apiable-scope-oidc-cqo3riplm6",
+            "name_prefix": "dgfnapzz",
+            "retention_in_days": 90,
+            "skip_destroy": null,
+            "tags": null,
+            "tags_all": {}
+          }
+        },
+        {
+          "address": "aws_iam_role.authorizer",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "authorizer",
+          "values": {
+            "arn": "arn:aws:iam::111111111111:role/authorizer",
+            "assume_role_policy": "{\"Statement\":[{\"Action\":\"sts:AssumeRole\",\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"lambda.amazonaws.com\"}}],\"Version\":\"2012-10-17\"}",
+            "create_date": "fj1fj0qj",
+            "description": null,
+            "force_detach_policies": null,
+            "id": "m9g4hsom",
+            "inline_policy": [],
+            "managed_policy_arns": [],
+            "max_session_duration": null,
+            "name": "apiable-scope-oidc-cqo3riplm6",
+            "name_prefix": "nsuhpp1h",
+            "path": null,
+            "permissions_boundary": null,
+            "tags": {
+              "apiable:logical-id": "apiable-scope-enforcement-oidc-role"
+            },
+            "tags_all": {},
+            "unique_id": "qmn7ot5s"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.decide",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "decide",
+          "values": {
+            "id": "ah91xu2q",
+            "name": "decide",
+            "name_prefix": "hf9pp4gf",
+            "policy": "{\"Statement\":[{\"Action\":\"verifiedpermissions:IsAuthorized\",\"Effect\":\"Allow\",\"Resource\":\"arn:aws:verifiedpermissions:eu-central-1:111111111111:policy-store/PSexample\"}],\"Version\":\"2012-10-17\"}",
+            "role": "m9g4hsom"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.existence_check",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "existence_check",
+          "values": {
+            "id": "we0f9tg1",
+            "name": "apiable-scope-check-PSexample",
+            "name_prefix": "v4m9nml6",
+            "policy": "{\"Statement\":[{\"Action\":\"verifiedpermissions:GetPolicyStore\",\"Condition\":{\"IpAddress\":{\"aws:SourceIp\":\"63.180.116.108/32\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:verifiedpermissions:eu-central-1:111111111111:policy-store/PSexample\"}],\"Version\":\"2012-10-17\"}",
+            "role": "apiable-gateway-role"
+          }
+        },
+        {
+          "address": "aws_iam_role_policy.logs",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "logs",
+          "values": {
+            "id": "e9ccegwp",
+            "name": "logs",
+            "name_prefix": "6qq9zw2a",
+            "policy": "{\"Statement\":[{\"Action\":[\"logs:CreateLogGroup\",\"logs:CreateLogStream\",\"logs:PutLogEvents\"],\"Effect\":\"Allow\",\"Resource\":\"arn:aws:logs:eu-central-1:111111111111:log-group:/aws/lambda/apiable-scope-oidc-cqo3riplm6:*\"}],\"Version\":\"2012-10-17\"}",
+            "role": "m9g4hsom"
+          }
+        },
+        {
+          "address": "aws_lambda_function.authorizer",
+          "mode": "managed",
+          "type": "aws_lambda_function",
+          "name": "authorizer",
+          "values": {
+            "architectures": [],
+            "arn": "arn:aws:lambda:eu-central-1:111111111111:function:authorizer",
+            "code_sha256": "o1rj1atd",
+            "code_signing_config_arn": null,
+            "dead_letter_config": [],
+            "description": null,
+            "environment": [
+              {
+                "variables": {
+                  "CACHE_TTL_SECONDS": "300",
+                  "ISSUER_URL": "https://issuer.example.com/realms/demo",
+                  "POLICY_STORE_ID": "PSexample",
+                  "PRINCIPAL_CLAIM": "client_id",
+                  "REQUIRE_USAGE_KEY": "false"
+                }
+              }
+            ],
+            "ephemeral_storage": [],
+            "file_system_config": [],
+            "function_name": "apiable-scope-oidc-cqo3riplm6",
+            "handler": "index.handler",
+            "id": "69xs51bw",
+            "image_config": [],
+            "image_uri": null,
+            "invoke_arn": "41e4ss69",
+            "kms_key_arn": null,
+            "last_modified": "7emd1x8z",
+            "layers": null,
+            "logging_config": [],
+            "memory_size": 256,
+            "package_type": null,
+            "publish": null,
+            "qualified_arn": "7itjo1ce",
+            "qualified_invoke_arn": "i897jicn",
+            "replace_security_groups_on_destroy": null,
+            "replacement_security_group_ids": null,
+            "reserved_concurrent_executions": null,
+            "role": "arn:aws:iam::111111111111:role/authorizer",
+            "runtime": "nodejs22.x",
+            "s3_bucket": null,
+            "s3_key": null,
+            "s3_object_version": null,
+            "signing_job_arn": "ni73l8ad",
+            "signing_profile_version_arn": "ldx1iix8",
+            "skip_destroy": null,
+            "snap_start": [],
+            "source_code_size": 0,
+            "tags": {
+              "apiable:logical-id": "apiable-scope-enforcement-oidc-fn"
+            },
+            "tags_all": {},
+            "timeout": 10,
+            "timeouts": null,
+            "tracing_config": [],
+            "version": "dgczacrd",
+            "vpc_config": []
+          }
+        },
+        {
+          "address": "aws_lambda_permission.invoke",
+          "mode": "managed",
+          "type": "aws_lambda_permission",
+          "name": "invoke",
+          "values": {
+            "action": "lambda:InvokeFunction",
+            "event_source_token": null,
+            "function_name": "apiable-scope-oidc-cqo3riplm6",
+            "function_url_auth_type": null,
+            "id": "vzv8xco4",
+            "principal": "apigateway.amazonaws.com",
+            "principal_org_id": null,
+            "qualifier": null,
+            "source_account": null,
+            "source_arn": "arn:aws:execute-api:eu-central-1:111111111111:cqo3riplm6/authorizers/authorizer-id",
+            "statement_id": "ApiGatewayInvoke",
+            "statement_id_prefix": "hxb87pjr"
+          }
+        },
+        {
+          "address": "aws_verifiedpermissions_policy.scope[\"invoices:read\"]",
+          "mode": "managed",
+          "type": "aws_verifiedpermissions_policy",
+          "name": "scope",
+          "values": {
+            "created_date": "m5ej1moa",
+            "definition": [
+              {
+                "static": [
+                  {
+                    "description": null,
+                    "statement": "permit(principal, action in ScopeEnforcement::Action::\"invoices:read\", resource) when { context.scopes.contains(\"invoices:read\") };"
+                  }
+                ],
+                "template_linked": []
+              }
+            ],
+            "id": "c94cbs8l",
+            "policy_id": "1hd310cw",
+            "policy_store_id": "PSexample"
+          }
+        },
+        {
+          "address": "aws_verifiedpermissions_policy.scope[\"orders:read\"]",
+          "mode": "managed",
+          "type": "aws_verifiedpermissions_policy",
+          "name": "scope",
+          "values": {
+            "created_date": "a28fu12v",
+            "definition": [
+              {
+                "static": [
+                  {
+                    "description": null,
+                    "statement": "permit(principal, action in ScopeEnforcement::Action::\"orders:read\", resource) when { context.scopes.contains(\"orders:read\") };"
+                  }
+                ],
+                "template_linked": []
+              }
+            ],
+            "id": "mfgc2bg7",
+            "policy_id": "e9er11za",
+            "policy_store_id": "PSexample"
+          }
+        },
+        {
+          "address": "aws_verifiedpermissions_policy.scope[\"orders:write\"]",
+          "mode": "managed",
+          "type": "aws_verifiedpermissions_policy",
+          "name": "scope",
+          "values": {
+            "created_date": "pcripzoy",
+            "definition": [
+              {
+                "static": [
+                  {
+                    "description": null,
+                    "statement": "permit(principal, action in ScopeEnforcement::Action::\"orders:write\", resource) when { context.scopes.contains(\"orders:write\") };"
+                  }
+                ],
+                "template_linked": []
+              }
+            ],
+            "id": "52nfybdo",
+            "policy_id": "ikziq3up",
+            "policy_store_id": "PSexample"
+          }
+        },
+        {
+          "address": "aws_verifiedpermissions_policy_store.this",
+          "mode": "managed",
+          "type": "aws_verifiedpermissions_policy_store",
+          "name": "this",
+          "values": {
+            "arn": "arn:aws:verifiedpermissions:eu-central-1:111111111111:policy-store/PSexample",
+            "description": "Scope enforcement for the REST API cqo3riplm6",
+            "id": "PSexample",
+            "policy_store_id": "PSexample",
+            "tags": {
+              "apiable:logical-id": "apiable-scope-enforcement-oidc-store"
+            },
+            "tags_all": {},
+            "validation_settings": [
+              {
+                "mode": "STRICT"
+              }
+            ]
+          }
+        },
+        {
+          "address": "aws_verifiedpermissions_schema.this",
+          "mode": "managed",
+          "type": "aws_verifiedpermissions_schema",
+          "name": "this",
+          "values": {
+            "definition": {
+              "value": "{\"ScopeEnforcement\":{\"actions\":{\"get /invoices/{id}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"invoices:read\"}]},\"get /orders/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"head /orders/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:read\"}]},\"invoices:read\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}},\"orders:read\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}},\"orders:write\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]}},\"post /orders/{proxy+}\":{\"appliesTo\":{\"context\":{\"type\":\"Context\"},\"principalTypes\":[\"Client\"],\"resourceTypes\":[\"Api\"]},\"memberOf\":[{\"id\":\"orders:write\"}]}},\"commonTypes\":{\"Context\":{\"attributes\":{\"scopes\":{\"element\":{\"type\":\"String\"},\"type\":\"Set\"}},\"type\":\"Record\"}},\"entityTypes\":{\"Api\":{},\"Client\":{}}}}"
+            },
+            "id": "nw0560t7",
+            "namespaces": [],
+            "policy_store_id": "PSexample"
+          }
+        }
+      ]
+    }
+  },
+  "configuration": {
+    "root_module": {
+      "outputs": {
+        "authorizer_id": {
+          "expression": {
+            "references": [
+              "aws_api_gateway_authorizer.authorizer.id",
+              "aws_api_gateway_authorizer.authorizer"
+            ]
+          },
+          "description": "Id of the authorizer named apiable-scope-enforcement-oidc"
+        },
+        "console_steps": {
+          "expression": {
+            "references": [
+              "var.rest_api_id"
+            ]
+          },
+          "description": "Console steps for each method the authorizer guards"
+        },
+        "every_other_method": {
+          "expression": {
+            "constant_value": "Attach every other method of the API, those your mapping does not name, to apiable-scope-enforcement-oidc: it refuses them. This includes every method added later: a new method is not protected until it is attached to this authorizer and the API is deployed to its stage. Run the listing command after each change."
+          },
+          "description": "Every method your mapping does not name must be attached too"
+        },
+        "list_methods_command": {
+          "expression": {
+            "references": [
+              "var.rest_api_id"
+            ]
+          },
+          "description": "Read-only command that lists the methods of the API"
+        },
+        "openapi_security": {
+          "expression": {
+            "constant_value": "security: [{\"apiable-scope-enforcement-oidc\": [], \"api_key\": []}] with the API property x-amazon-apigateway-api-key-source: AUTHORIZER"
+          },
+          "description": "OpenAPI settings for each method the authorizer guards"
+        },
+        "policy_store_arn": {
+          "expression": {
+            "references": [
+              "aws_verifiedpermissions_policy_store.this.arn",
+              "aws_verifiedpermissions_policy_store.this"
+            ]
+          },
+          "description": "ARN of the Verified Permissions policy store"
+        },
+        "policy_store_id": {
+          "expression": {
+            "references": [
+              "aws_verifiedpermissions_policy_store.this.id",
+              "aws_verifiedpermissions_policy_store.this"
+            ]
+          },
+          "description": "Id of the Verified Permissions policy store"
+        }
+      },
+      "resources": [
+        {
+          "address": "aws_api_gateway_authorizer.authorizer",
+          "mode": "managed",
+          "type": "aws_api_gateway_authorizer",
+          "name": "authorizer",
+          "provider_config_key": "aws",
+          "expressions": {
+            "authorizer_result_ttl_in_seconds": {
+              "references": [
+                "var.cache_ttl_seconds"
+              ]
+            },
+            "authorizer_uri": {
+              "references": [
+                "data.aws_region.current.name",
+                "data.aws_region.current",
+                "aws_lambda_function.authorizer.arn",
+                "aws_lambda_function.authorizer"
+              ]
+            },
+            "identity_source": {
+              "constant_value": "method.request.header.Authorization,context.httpMethod,context.resourcePath"
+            },
+            "name": {
+              "constant_value": "apiable-scope-enforcement-oidc"
+            },
+            "rest_api_id": {
+              "references": [
+                "var.rest_api_id"
+              ]
+            },
+            "type": {
+              "constant_value": "REQUEST"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_cloudwatch_log_group.authorizer",
+          "mode": "managed",
+          "type": "aws_cloudwatch_log_group",
+          "name": "authorizer",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "references": [
+                "var.rest_api_id"
+              ]
+            },
+            "retention_in_days": {
+              "references": [
+                "var.log_retention_days"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role.authorizer",
+          "mode": "managed",
+          "type": "aws_iam_role",
+          "name": "authorizer",
+          "provider_config_key": "aws",
+          "expressions": {
+            "assume_role_policy": {},
+            "name": {
+              "references": [
+                "var.rest_api_id"
+              ]
+            },
+            "tags": {
+              "constant_value": {
+                "apiable:logical-id": "apiable-scope-enforcement-oidc-role"
+              }
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.decide",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "decide",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "decide"
+            },
+            "policy": {
+              "references": [
+                "aws_verifiedpermissions_policy_store.this.arn",
+                "aws_verifiedpermissions_policy_store.this"
+              ]
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.authorizer.id",
+                "aws_iam_role.authorizer"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.existence_check",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "existence_check",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "references": [
+                "aws_verifiedpermissions_policy_store.this.id",
+                "aws_verifiedpermissions_policy_store.this"
+              ]
+            },
+            "policy": {
+              "references": [
+                "aws_verifiedpermissions_policy_store.this.arn",
+                "aws_verifiedpermissions_policy_store.this",
+                "var.egress_cidr"
+              ]
+            },
+            "role": {
+              "references": [
+                "var.gateway_role_name"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_iam_role_policy.logs",
+          "mode": "managed",
+          "type": "aws_iam_role_policy",
+          "name": "logs",
+          "provider_config_key": "aws",
+          "expressions": {
+            "name": {
+              "constant_value": "logs"
+            },
+            "policy": {
+              "references": [
+                "data.aws_region.current.name",
+                "data.aws_region.current",
+                "data.aws_caller_identity.current.account_id",
+                "data.aws_caller_identity.current",
+                "var.rest_api_id"
+              ]
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.authorizer.id",
+                "aws_iam_role.authorizer"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_lambda_function.authorizer",
+          "mode": "managed",
+          "type": "aws_lambda_function",
+          "name": "authorizer",
+          "provider_config_key": "aws",
+          "expressions": {
+            "environment": [
+              {
+                "variables": {
+                  "references": [
+                    "var.issuer_url",
+                    "var.principal_claim",
+                    "aws_verifiedpermissions_policy_store.this.id",
+                    "aws_verifiedpermissions_policy_store.this",
+                    "var.cache_ttl_seconds",
+                    "var.require_api_key"
+                  ]
+                }
+              }
+            ],
+            "filename": {
+              "references": [
+                "data.archive_file.authorizer.output_path",
+                "data.archive_file.authorizer"
+              ]
+            },
+            "function_name": {
+              "references": [
+                "var.rest_api_id"
+              ]
+            },
+            "handler": {
+              "constant_value": "index.handler"
+            },
+            "memory_size": {
+              "constant_value": 256
+            },
+            "role": {
+              "references": [
+                "aws_iam_role.authorizer.arn",
+                "aws_iam_role.authorizer"
+              ]
+            },
+            "runtime": {
+              "constant_value": "nodejs22.x"
+            },
+            "source_code_hash": {
+              "references": [
+                "data.archive_file.authorizer.output_base64sha256",
+                "data.archive_file.authorizer"
+              ]
+            },
+            "tags": {
+              "constant_value": {
+                "apiable:logical-id": "apiable-scope-enforcement-oidc-fn"
+              }
+            },
+            "timeout": {
+              "constant_value": 10
+            }
+          },
+          "schema_version": 0,
+          "depends_on": [
+            "aws_iam_role_policy.decide",
+            "aws_iam_role_policy.logs",
+            "aws_cloudwatch_log_group.authorizer"
+          ]
+        },
+        {
+          "address": "aws_lambda_permission.invoke",
+          "mode": "managed",
+          "type": "aws_lambda_permission",
+          "name": "invoke",
+          "provider_config_key": "aws",
+          "expressions": {
+            "action": {
+              "constant_value": "lambda:InvokeFunction"
+            },
+            "function_name": {
+              "references": [
+                "aws_lambda_function.authorizer.function_name",
+                "aws_lambda_function.authorizer"
+              ]
+            },
+            "principal": {
+              "constant_value": "apigateway.amazonaws.com"
+            },
+            "source_arn": {
+              "references": [
+                "data.aws_region.current.name",
+                "data.aws_region.current",
+                "data.aws_caller_identity.current.account_id",
+                "data.aws_caller_identity.current",
+                "var.rest_api_id",
+                "aws_api_gateway_authorizer.authorizer.id",
+                "aws_api_gateway_authorizer.authorizer"
+              ]
+            },
+            "statement_id": {
+              "constant_value": "ApiGatewayInvoke"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_verifiedpermissions_policy.scope",
+          "mode": "managed",
+          "type": "aws_verifiedpermissions_policy",
+          "name": "scope",
+          "provider_config_key": "aws",
+          "expressions": {
+            "definition": [
+              {
+                "static": [
+                  {
+                    "statement": {
+                      "references": [
+                        "each.value",
+                        "each.value"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "policy_store_id": {
+              "references": [
+                "aws_verifiedpermissions_policy_store.this.id",
+                "aws_verifiedpermissions_policy_store.this"
+              ]
+            }
+          },
+          "schema_version": 0,
+          "for_each_expression": {
+            "references": [
+              "var.mapping"
+            ]
+          },
+          "depends_on": [
+            "aws_verifiedpermissions_schema.this"
+          ]
+        },
+        {
+          "address": "aws_verifiedpermissions_policy_store.this",
+          "mode": "managed",
+          "type": "aws_verifiedpermissions_policy_store",
+          "name": "this",
+          "provider_config_key": "aws",
+          "expressions": {
+            "description": {
+              "references": [
+                "var.rest_api_id"
+              ]
+            },
+            "tags": {
+              "constant_value": {
+                "apiable:logical-id": "apiable-scope-enforcement-oidc-store"
+              }
+            },
+            "validation_settings": [
+              {
+                "mode": {
+                  "constant_value": "STRICT"
+                }
+              }
+            ]
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "aws_verifiedpermissions_schema.this",
+          "mode": "managed",
+          "type": "aws_verifiedpermissions_schema",
+          "name": "this",
+          "provider_config_key": "aws",
+          "expressions": {
+            "definition": {
+              "value": {
+                "references": [
+                  "var.mapping",
+                  "var.mapping"
+                ]
+              }
+            },
+            "policy_store_id": {
+              "references": [
+                "aws_verifiedpermissions_policy_store.this.id",
+                "aws_verifiedpermissions_policy_store.this"
+              ]
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.archive_file.authorizer",
+          "mode": "data",
+          "type": "archive_file",
+          "name": "authorizer",
+          "provider_config_key": "archive",
+          "expressions": {
+            "output_path": {
+              "references": [
+                "path.module"
+              ]
+            },
+            "source_dir": {
+              "references": [
+                "path.module"
+              ]
+            },
+            "type": {
+              "constant_value": "zip"
+            }
+          },
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_caller_identity.current",
+          "mode": "data",
+          "type": "aws_caller_identity",
+          "name": "current",
+          "provider_config_key": "aws",
+          "schema_version": 0
+        },
+        {
+          "address": "data.aws_region.current",
+          "mode": "data",
+          "type": "aws_region",
+          "name": "current",
+          "provider_config_key": "aws",
+          "schema_version": 0
+        }
+      ],
+      "variables": {
+        "cache_ttl_seconds": {
+          "default": 300,
+          "description": "Seconds an answer is cached, by the gateway and inside the function; 0 caches nothing"
+        },
+        "egress_cidr": {
+          "default": "63.180.116.108/32",
+          "description": "CIDR Apiable calls from; the grant on the gateway role is limited to it"
+        },
+        "gateway_role_name": {
+          "description": "Name (not ARN) of your Apiable gateway role; it is granted a read of the policy store"
+        },
+        "issuer_url": {
+          "description": "OIDC issuer of the access tokens"
+        },
+        "log_retention_days": {
+          "default": 90,
+          "description": "Days the authorizer's log is kept"
+        },
+        "mapping": {
+          "description": "Which scope each method and route needs. Scope names are used exactly as written."
+        },
+        "principal_claim": {
+          "default": "client_id",
+          "description": "Token claim that names the client"
+        },
+        "require_api_key": {
+          "default": false,
+          "description": "true refuses a token that has no apiable_api_key claim; false lets it through without a usage plan key"
+        },
+        "rest_api_id": {
+          "description": "Id of the REST API the authorizer is added to"
+        }
+      }
+    }
+  }
+}

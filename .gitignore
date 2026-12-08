@@ -43,6 +43,8 @@ out/
 /deploy-all.sh
 !/lib/assets/lambdas/authorization/node_modules/
 !/lib/assets/lambdas/authorization-cc/node_modules/
+!/lib/assets/lambdas/scope-enforcement-oidc/node_modules/
+!/terraform/apiable-scope-enforcement-oidc/lambda/node_modules/
 !/terraform/apiable-lambda-authorizer/lambda/node_modules/
 /cdk.out/
 *spec.json
