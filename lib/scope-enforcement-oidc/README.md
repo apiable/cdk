@@ -57,6 +57,11 @@ The template changes no method of your API.
 
 List the methods with `aws apigateway get-resources --rest-api-id <id> --embed methods`.
 
+To remove the template, first set every method attached to it back to another authorizer (or delete the API), and
+deploy. API Gateway will not delete an authorizer that a method still names: the stack's deletion then stops at the
+authorizer, after the rules and the invoke permission are gone, so every attached call fails closed until you detach the
+methods and delete the stack again.
+
 A method with no authorizer, or with another authorizer, is outside this template's protection, an unauthenticated
 CORS preflight `OPTIONS` included. This covers every method added to the API later: a new method is not protected until
 it is attached to this authorizer and the API is deployed to its stage, so run the listing command after each change.
@@ -86,6 +91,19 @@ being let through there for up to 300 seconds after it expires, and a change to 
 seconds. An allow never covers another method or route. The authorizer does not ask the issuer whether a token was
 revoked, so withdrawing a token, a scope or a client at the issuer reaches tokens already issued only when they expire,
 plus up to 300 seconds. If you need a faster cut-off, issue shorter-lived tokens.
+
+## Latency
+
+Measured on 2026-12-08 in eu-central-1, through a deployed gateway, with the function at 256 MB on Node.js 22:
+
+- A cached answer costs nothing: the function is not called for 300 seconds per token, method and route.
+- An uncached call to a warm function adds about 30 ms at the median, seen from the client (78 ms against 47 ms for the
+  same call answered from the cache). The function itself takes 3 ms at the median and 35 ms at the 90th percentile.
+- Verifying a token takes about 1 ms once the issuer's keys are held. A decision from Verified Permissions takes 13 ms at
+  the median; the first decision a new function instance asks for takes about 250 ms.
+- A cold start adds about 370 ms of start-up, and its first call takes 0.9 to 1.7 seconds, because it also reads the
+  issuer's discovery document and keys. The longest was against an issuer across the internet
+  (`demo.duendesoftware.com`).
 
 ## Issuers
 
